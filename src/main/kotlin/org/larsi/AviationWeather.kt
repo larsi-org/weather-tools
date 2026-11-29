@@ -14,45 +14,70 @@ import org.larsi.util.Ntfy
 
 /**
  * Live hourly METARs from NOAA's Aviation Weather Center data API, for every station in
- * `location`, into `log` (channels 0-6, read from the raw METAR by [Metar.parse], as GeoNames2
- * and NOAA's GHCNh archive read it).
+ * `location`, into `log`: one METAR per station and clock hour (UTC), channels 0-6 read from the
+ * raw METAR by [Metar.parse]. The same series Ghcnh loads from NOAA's quality-checked GHCNh archive,
+ * which lags a few days; this fills the time since and keeps it current.
  *
  *   java -jar aviationweather.jar [--dry-run]
  *   java -jar aviationweather.jar fill [--dry-run] <from> <to> [prefix ...]
+ *   java -jar aviationweather.jar fill [--dry-run] --days <n> [prefix ...]
  *
- * Jenkins runs it twice an hour. Each run reads every station's last stored reading and stores
- * the METARs from the start of its hour on, so a run missed (Jenkins or the network down) is made up by the next one,
- * as far back as AWC keeps reports (30 days):
+ * The normal run (Jenkins, at :15 and :45) catches each station up from its last stored reading,
+ * so a missed run (Jenkins or the network down) is made up by the next one, as far back as AWC
+ * keeps reports (30 days):
  * - Stations stored within RECENT_HOURS are asked for together, GROUP_SIZE per request, the last
  *   RECENT_HOURS + 1 hours: about 6 requests for all 304.
- * - A station further behind is asked for alone, everything from the hour of its last reading. AWC answers
- *   at most MAX_REPORTS, the newest ones, so a full answer is followed by a request for the time
- *   before its oldest report, until the station's last reading is reached (30 days are about 3
- *   requests). A station is written only once its whole missing stretch is fetched: when the run's
- *   MAX_REQUESTS are used up first, it waits for the next run, so a cut-off run never leaves a hole.
- *   Least behind first, so one long outage does not hold up the rest; a station AWC has nothing
- *   for (HTTP 204) costs one request.
- * Only METARs (`metarType` METAR, the routine hourly report, usually :54) are stored, the series
- * GHCNh loads as FM15; SPECIs are left out. One per station and clock hour ([hourly]: the latest
- * with a T group, else the latest), the hour's pick so far as soon as AWC has it; a better pick
- * later in the same hour replaces it ([toStore]). Hours before the station's last reading are not
- * written (gaps further back are fill's or Ghcnh's), and every insert is INSERT IGNORE, so a rerun
- * never doubles a reading. One INSERT per station and METAR (insertLogRowsSQL2), and
- * `location.last_epoch` set to the station's newest, as GeoNames2 does.
+ * - A station further behind is asked for alone, from the start of the hour of its last reading.
+ *   AWC answers at most MAX_REPORTS, the newest ones, so a full answer is followed by a request for
+ *   the time before its oldest report, until that hour is reached (30 days are about 3 requests). A
+ *   station is written only once its whole stretch is fetched: when the run's MAX_REQUESTS are used
+ *   up first, it waits for the next run, so a cut-off run never leaves a hole. Least behind first,
+ *   so one long outage does not hold up the rest; a station AWC has nothing for (HTTP 204, KPBI
+ *   since 2026-07) costs one request.
+ * Each station's new METARs go in one batch (`location.last_epoch` set to its newest, which the
+ * site's station health reads); every insert is INSERT IGNORE, so a rerun never doubles a reading.
+ *
+ * fill: writes AWC's METARs from <from> to <to> (UTC, yyyy-MM-dd or yyyy-MM-ddTHH:mm, within the
+ * last 30 days; --days n: the last n days) into the clock hours where the station has no reading,
+ * for holes the normal run cannot see because they lie before a station's last reading (NOAA's
+ * 2026-11-09 to 11-12 outage, a station's hours missing from GHCNh). Only hours that are over;
+ * what is stored always stays. `location.last_epoch` moves up to the newest METAR filled, never
+ * back. A daily Jenkins job runs `fill --days 30` (about 870 requests, 20 minutes), and its log
+ * lists every hole it filled.
+ *
+ * --dry-run fetches and prints what would be stored, and writes nothing.
+ *
+ * Which METAR an hour keeps ([hourly]; Ghcnh.hourly uses the same rule, and Ghcnh's header has the
+ * full counts, measured on the 2025-2026 archive of all 304 stations, 4.91 million station-hours):
+ * - Only METARs (AWC's `metarType` METAR, GHCNh's FM15) are stored; SPECIs (special reports on a
+ *   change in the weather) are left out.
+ * - Most stations send one routine METAR an hour at a fixed minute of their own, between :51 and
+ *   :58: 274 of 304 at one minute in 99% of their hours. :53 is half of all readings, then :54, :51,
+ *   :56, :55 and :52. So the stored times are each station's own minute, not hh:55, and are kept
+ *   as they are (whole minutes: METAR times are ddhhmmZ).
+ * - About 3% of hours have more than one METAR. Automated 20-minute stations send :15, :35 and :55,
+ *   and the :55 one is the hourly report (KLAM and KPNA always, KADM, KOUN, KANE, KBJC, KUNV, KLOT,
+ *   KGYY, KIWA and KNQA at times). Some stations send an extra METAR before the routine one (at :00,
+ *   or :05 to :52 before a :53 or :55). For both the hour's latest is right.
+ * - Some stations, mostly military fields (KCVS, KLRF, KBLV, KHMN), send extra METARs a few
+ *   minutes after the routine one, without the T group, the remark with temperature and dew point
+ *   in tenths: KBLV 2025-01-05 13:55 "... SLP215 P0003 T10361049", 13:57 "... CIG 009V011 SLP215".
+ *   Taking the latest would store -4.0 C instead of -3.6 C (about 3,000 hours in 2025-2026). So the
+ *   hour keeps its latest METAR WITH a T group ([Metar.hasTGroup]), and the latest when none has one
+ *   (3.6% of hours, mostly a few stations whose METARs rarely carry it). No station names are
+ *   needed; Ghcnh's one exception, KCYS's second instrument at :55, is not in AWC's data.
+ *
+ * Why an hour can change after it is stored: the normal run stores an hour's pick so far, before
+ * the hour is over, so the newest reading is as recent as AWC's. The 13:45 run stores KLAM's 13:35;
+ * its 13:55 reaches AWC after that (AWC receives METARs a median 4 minutes after their time, up to
+ * 18.5 minutes), so the 14:15 run must replace it. Each run therefore fetches from the start of the
+ * last stored hour and picks that hour again; when the pick differs from the stored reading, the
+ * hour's readings are deleted and the pick inserted in the same batch ([toStore]). An extra METAR
+ * without a T group after a stored :55 changes nothing.
  *
  * AWC's rules (aviationweather.gov/data/api): 100 requests a minute (PAUSE_MS keeps a run at 60),
  * at most 400 reports per answer, a custom User-Agent, only documented query parameters (anything
  * else is HTTP 400), history up to 30 days. No key.
- *
- * fill: puts AWC's METARs from <from> to <to> (UTC, yyyy-MM-dd or yyyy-MM-ddTHH:mm, within the last
- * 30 days) into hours the DB has nothing for, for a hole another source left (NOAA's 2026-11-09 to
- * 11-12 outage): the hour's pick ([hourly], hours that are over) is written only when the station
- * has no reading (channels 0-6) in that clock hour, so what GHCNh or a harvester stored always
- * stays. `location.last_epoch`
- * (what the site's station health reads) moves up to the newest METAR filled, never back. All
- * stations, or the prefixes given.
- *
- * --dry-run fetches and prints what would be stored, and writes nothing.
  */
 object AviationWeather
 {
@@ -99,12 +124,8 @@ object AviationWeather
 			.distinctBy { it.epoch }.sortedBy { it.epoch }
 
 	/** One METAR per clock hour (UTC): the hour's latest with a T group ([Metar.hasTGroup]), else
-	 *  the hour's latest, and only for hours over by `until` (null: every hour). Most stations send
-	 *  one routine METAR an hour (:51-:59); some automated ones (KLAM, KPNA, KANE at night) send one
-	 *  every 20 minutes, :15, :35 and :55, and the :55 one is the hourly report (the one with the
-	 *  3-hour pressure tendency); some (mostly military: KBLV, KCVS, KLRF) send extra METARs a few
-	 *  minutes after the hourly one, without the T group. The same rule as Ghcnh.hourly; Ghcnh's
-	 *  header has the patterns and how often each occurs. Input oldest first, output too. */
+	 *  the hour's latest (see the header for why), and only for hours over by `until` (null: every
+	 *  hour, an hour still running gives its pick so far). Input oldest first, output too. */
 	@JvmStatic
 	fun hourly(metars: List<Report>, until: Int? = null): List<Report> =
 		metars.groupBy { it.epoch / 3600 }.filterKeys { until == null || (it + 1) * 3600 <= until }.values
@@ -114,12 +135,10 @@ object AviationWeather
 	/** The start of the clock hour (UTC) of `epoch`. */
 	fun hourStart(epoch: Int): Int = epoch / 3600 * 3600
 
-	/** The normal run fetches from the start of the hour of the station's last reading `last`, so
-	 *  `picked` (the hourly picks, oldest first) can begin with that hour, whose reading is already
-	 *  stored before the hour is over (KLAM's :15 before its :35 and :55). When the pick for that
-	 *  hour is the stored reading, it is left out; when it is another METAR (a later one, or the
-	 *  hourly one when an extra METAR without the T group was stored), it replaces the hour's
-	 *  readings. The METARs to store, and the hour to delete first (null: none). */
+	/** What the normal run writes of `picked` (the [hourly] picks from the start of the hour of the
+	 *  station's last reading `last`, oldest first): when the pick for that hour is the stored
+	 *  reading it is left out; when it is another METAR, it replaces the hour (see the header). The
+	 *  METARs to store, and the hour to delete first (null: none). */
 	@JvmStatic
 	fun toStore(picked: List<Report>, last: Int): Pair<List<Report>, IntRange?> {
 		val first = picked.firstOrNull() ?: return picked to null
