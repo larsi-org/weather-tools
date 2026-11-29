@@ -19,7 +19,8 @@ import org.larsi.util.WeatherToolsConfig
 
 /**
  * Archived hourly observations from NOAA's GHCNh (Global Historical Climatology Network hourly),
- * the successor of ISD, which ended 2025-08-28.
+ * the successor of ISD, loaded into `log`: one METAR per station and clock hour, the same series
+ * AviationWeather stores live and fills from AWC.
  *
  *   java -jar ghcnh.jar download <year | from-to> [prefix ...]
  *   java -jar ghcnh.jar load [--dry-run] [<year | from-to>] [prefix ...]
@@ -32,27 +33,53 @@ import org.larsi.util.WeatherToolsConfig
  * what is missing. No database access, so no credentials.json needed.
  *
  * load: replaces each station's rows in `log` with its file's METARs, from the files on disk (run
- * download first), only where the file has them: the METARs, sorted, split into runs wherever two
- * neighbors are more than MAX_STEP apart (a missing hour makes a gap), and for each run channels
- * 0-6 from its first METAR to its last are deleted, then the file's METARs inserted. A gap in the
- * file (NOAA's 2026-11-09 to 11-12 outage, a late start of the year, anything after its last
- * METAR) keeps whatever GeoNames2 stored there; GeoNames2 cannot refetch history, so deleting it
- * would leave the hours empty. A file with no METAR deletes nothing. Years default to
- * LOAD_FROM (2025, the year ISD stopped) through the current year; 2024 and before stay as the
- * earlier ISD import loaded them. --dry-run prints what would change, with the file's gaps of
- * GAP_LISTED or longer, and writes nothing.
+ * download first), only where the file has METARs. All of the file's METARs, sorted, are split into
+ * runs wherever two neighbors are more than MAX_STEP apart (`runs`); for each run channels 0-6 from
+ * its first METAR to its last are deleted, then one METAR per hour (`hourly`) is inserted. A gap in
+ * the file (NOAA's 2026-11-09 to 11-12 outage, anything after the file's last METAR, which is a few
+ * days before the download) keeps what is stored there, which is AviationWeather's (`fill`); a file
+ * with no METAR deletes nothing. Years default to LOAD_FROM through the current year. --dry-run
+ * prints what would change, with the file's gaps of GAP_LISTED or longer, and writes nothing.
  *
  * Station id: USW000 + the WBAN part of Icao.usafWban (all 304 are in GHCNh's station list).
  *
  * GHCNh merges every source into one row per timestamp; each value carries its own report type,
- * source and quality code. Only METAR values (report type FM15) are kept, one an hour (`hourly`), the series
- * AviationWeather stores live (SPECI FM16 and SYNOP FM12 are left out; the earlier ISD import loaded them too,
- * as records of their own, which is where 2024-2025's duplicate rows came from). A value is dropped when
- * GHCNh's checks failed it: a letter code (a-z) or a legacy 2, 3, 6 or 7 (suspect or erroneous).
+ * source and quality code. Only METAR values (report type FM15) are kept; SPECI (FM16) and SYNOP
+ * (FM12) are left out, as AviationWeather leaves out AWC's SPECIs. A value is dropped when GHCNh's
+ * checks failed it: a letter code (a-z) or a legacy 2, 3, 6 or 7 (suspect or erroneous). Channels:
  *
  *   0 temperature (C), 1 dew_point_temperature (C), 2 relative_humidity (%, derived by GHCNh),
- *   3 sea_level_pressure (hPa), 4 wind_direction (degrees; 999 = calm or variable, dropped), 5 wind_speed (m/s), 6 clouds: the highest sky_cover_summation layer as GeoNames2 codes
+ *   3 sea_level_pressure (hPa), 4 wind_direction (degrees; 999 = calm or variable, dropped),
+ *   5 wind_speed (m/s), 6 clouds: the highest sky_cover_summation layer, coded as Metar.parse codes
  *   it (CLR/SKC 0, FEW 2, SCT 4, BKN 6, OVC and VV 10).
+ *
+ * Which METAR an hour keeps. Measured on the 2025 and 2026 files of all 304 stations (to
+ * 2026-11-24, 4.91 million station-hours):
+ * - Most stations send one routine METAR an hour at a fixed minute of their own, between :51 and
+ *   :58: 274 stations at one minute in 99% of their hours, 17 more in 95-99%. Across the table :53 is
+ *   half of all readings, then :54 (15%), :51 (9%), :56 (9%), :55 (8%), :52 (7%); KFLG uses :57,
+ *   KBKF :58. So the stored times are not all hh:55, and nothing rounds them: each station keeps
+ *   its own minute.
+ * - 140,068 hours (2.9%) have more than one FM15, in these patterns:
+ *   - 20-minute stations: automated ones sending a routine METAR at :15, :35 and :55, where the :55
+ *     one is the hourly report. KLAM and KPNA always (about 10,400 hours each), KADM, KOUN, KANE,
+ *     KBJC, KUNV, KLOT, KGYY, KIWA and KNQA at times (877 to 3,787 hours each). Their other hours
+ *     report at :45, :50 or :55, so these 9 have no fixed minute. The hour's latest (:55) is right.
+ *   - Extra reports before the routine one (at :00, or anywhere from :05 to :52 before a :53 or
+ *     :55; :00, :45 and :50 most often): the latest is right.
+ *   - Extra reports a few minutes after the routine one, mostly at military fields (KCVS, KLRF,
+ *     KBLV, KHMN, KAFF, KGRK, KOFF, KPOE, KEND, KVBG): KBLV 2025-01-05 13:55 "... SLP215 P0003
+ *     T10361049", then 13:57 "... CIG 009V011 SLP215" in heavy snow. The later one has no T group
+ *     (the remark with temperature and dew point in tenths), so the latest would store -4.0 C
+ *     instead of -3.6 C. That is why the hour keeps its latest METAR WITH a T group, not simply
+ *     its latest: about 3,000 hours where the two differ.
+ *   - A second instrument: KCYS has a :53 and a :55 in nearly every hour (14,714 hours), both with
+ *     T groups and clearly different values (2026-06-10 10:53 10.6 C, wind 280; 10:55 7.9 C, calm).
+ *     AWC has only the :53 one, so KCYS keeps :53 (OWN_MINUTE), the only station-specific rule.
+ * - 175,587 hours (3.6%) have no METAR with a T group in the REM column at all, mostly at a few
+ *   stations whose raw METARs rarely carry one (KANE, KIWA, KUNV, KOUN, 8,500 to 14,800 hours
+ *   each). They keep the hour's latest.
+ * The rule is the same as AviationWeather.hourly's, so the archive and the live series agree.
  */
 object Ghcnh
 {
@@ -87,8 +114,8 @@ object Ghcnh
 	fun goodQuality(code: String): Boolean =
 		code.isEmpty() || code !in setOf("2", "3", "6", "7") && !(code.length == 1 && code[0] in 'a'..'z')
 
-	/** The highest cover among sky_cover_summation values like "SCT:04;" as GeoNames2 codes it,
-	 *  or null when none is given. */
+	/** The highest cover among sky_cover_summation values like "SCT:04;", coded as Metar.parse
+	 *  codes it, or null when none is given. */
 	fun cloudCode(layers: List<String>): Int? =
 		layers.mapNotNull { CLOUD_CODES[it.substringBefore(':').trim()] }.maxOrNull()
 
@@ -132,19 +159,13 @@ object Ghcnh
 		return byEpoch.values.toList()
 	}
 
-	/** Stations whose file has a second instrument's METARs in most hours, at a fixed minute next to
-	 *  the station's own: the own METAR's minute, kept when the hour has it. KCYS: :53 and :55 in
-	 *  every hour with clearly different values (2026-06-10 10:53 10.6 C, wind 280; 10:55 7.9 C,
-	 *  calm); AWC has only the :53 one. */
+	/** Stations with a second instrument's METARs at a fixed minute next to their own, by the own
+	 *  METAR's minute (see the header: KCYS :53 and :55). */
 	val OWN_MINUTE = mapOf("kcys" to 53)
 
-	/** One METAR per clock hour (UTC), the rule AviationWeather stores by: the one at `ownMinute`
-	 *  when the hour has it, else the hour's latest with a T group, else the hour's latest. NOAA's
-	 *  files keep every routine METAR: the 20-minute stations' :15, :35 and :55 (KLAM, KPNA, KOUN and
-	 *  others, some only at times), extra reports before the routine one (:00, :45-:51 before a :53),
-	 *  and at some stations (mostly military: KBLV, KCVS, KLRF, KHMN) extra ones a few minutes after
-	 *  it without the T group, which would cost the hour its tenths (about 3,000 hours in 2025-2026);
-	 *  in 2026 87,661 METARs more than station-hours, in 2025 128,607. Input sorted, output too. */
+	/** One METAR per clock hour (UTC): the one at `ownMinute` when the hour has it, else the hour's
+	 *  latest with a T group, else the hour's latest (see the header for why). Input sorted, output
+	 *  too. */
 	fun hourly(observations: List<Observation>, ownMinute: Int? = null): List<Observation> =
 		observations.groupBy { it.epoch / 3600 }.values.map { h ->
 			ownMinute?.let { m -> h.lastOrNull { it.epoch / 60 % 60 == m } } ?: h.lastOrNull { it.tGroup } ?: h.last()

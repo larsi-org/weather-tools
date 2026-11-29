@@ -103,8 +103,8 @@ object AviationWeather
 	 *  one routine METAR an hour (:51-:59); some automated ones (KLAM, KPNA, KANE at night) send one
 	 *  every 20 minutes, :15, :35 and :55, and the :55 one is the hourly report (the one with the
 	 *  3-hour pressure tendency); some (mostly military: KBLV, KCVS, KLRF) send extra METARs a few
-	 *  minutes after the hourly one, without the T group. The same rule as Ghcnh.hourly. Input
-	 *  oldest first, output too. */
+	 *  minutes after the hourly one, without the T group. The same rule as Ghcnh.hourly; Ghcnh's
+	 *  header has the patterns and how often each occurs. Input oldest first, output too. */
 	@JvmStatic
 	fun hourly(metars: List<Report>, until: Int? = null): List<Report> =
 		metars.groupBy { it.epoch / 3600 }.filterKeys { until == null || (it + 1) * 3600 <= until }.values
