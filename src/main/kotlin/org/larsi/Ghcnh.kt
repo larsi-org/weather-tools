@@ -84,7 +84,7 @@ import org.larsi.util.WeatherToolsConfig
 object Ghcnh
 {
 	private const val BASE = "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year"
-	private const val CHANNELS = "0,1,2,3,4,5,6"
+	private const val CHANNELS = Metar.CHANNELS
 	private const val INSERT_CHUNK = 2000 // observations per INSERT statement
 	const val LOAD_FROM = 2025
 	/** Two METARs further apart than this (seconds) are in different runs: hourly ones are 3600
@@ -141,7 +141,7 @@ object Ghcnh
 		val layers = (1..4).map { "sky_cover_summation_$it" }
 			.filter { get("${it}_Report_Type") == "FM15" }
 			.map { get(it) }.filter { it.isNotEmpty() }
-		cloudCode(layers)?.let { values[6] = it.toString() }
+		cloudCode(layers)?.let { values[Metar.CLOUDS] = it.toString() }
 
 		return if (values.isEmpty()) null else Observation(parseEpoch(get("DATE")), values, Metar.hasTGroup(get("REM")))
 	}

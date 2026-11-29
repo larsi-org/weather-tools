@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 import org.larsi.util.Icao
+import org.larsi.util.Metar
 
 /** Covers Ghcnh's pure parsing (station ids, quality codes, clouds, one PSV row) and the runs a
  *  load deletes; no file, network or database involved. */
@@ -72,7 +73,7 @@ class GhcnhTest
 	fun metarRowGivesAllSevenChannels() {
 		val o = Ghcnh.parseRow(metar(), col)!!
 		assertEquals(1704297240, o.epoch)
-		assertEquals(mapOf(0 to "1.7", 1 to "-1.1", 2 to "82", 3 to "1016.0", 4 to "230", 5 to "3.1", 6 to "6"), o.values)
+		assertEquals(mapOf(0 to "1.7", 1 to "-1.1", 2 to "82", 3 to "1016.0", 4 to "230", 5 to "3.1", 8 to "6"), o.values)
 	}
 
 	@Test
@@ -92,7 +93,7 @@ class GhcnhTest
 	fun failedOrMissingValuesAreDropped() {
 		val o = Ghcnh.parseRow(metar("sea_level_pressure" to "", "dew_point_temperature_Quality_Code" to "s",
 			"relative_humidity_Report_Type" to "FM16"), col)!!
-		assertEquals(setOf(0, 4, 5, 6), o.values.keys)
+		assertEquals(setOf(0, 4, 5, Metar.CLOUDS), o.values.keys)
 	}
 
 	@Test

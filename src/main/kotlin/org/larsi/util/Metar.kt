@@ -9,11 +9,35 @@ package org.larsi.util
  */
 object Metar
 {
+	/** The channels of `log` (see doc/channels-plan.md). 0-7 are what a hobby weather station can
+	 *  measure too, and larsi-sensors uses the same ids for them; 8-10 only come from a METAR. */
+	const val TEMPERATURE = 0
+	const val DEW_POINT = 1
+	const val RELATIVE_HUMIDITY = 2
+	const val PRESSURE = 3
+	const val WIND_DIRECTION = 4
+	const val WIND_SPEED = 5
+	const val RAIN = 6
+	const val WIND_GUST = 7
+	const val CLOUDS = 8
+	const val PRESENT_WEATHER = 9
+	const val VISIBILITY = 10
+
+	/** Every channel [parse] can return, for a writer's delete before its insert. */
+	const val CHANNELS = "0,1,2,3,4,5,6,7,8,9,10"
+
 	private val CLOUD_COVER = mapOf("FEW" to 2, "SCT" to 4, "BKN" to 6, "OVC" to 10, "VV" to 10)
 	private val CLEAR_SKY = setOf("CLR", "SKC", "NCD", "NSC", "CAVOK")
 	private val KNOTS_TO_MPS = 1852.0 / 3600.0
 
-	private val WIND = Regex("""^(\d{3}|VRB)(\d{2,3})(?:G\d{2,3})?(KT|MPS)$""")
+	private val WIND = Regex("""^(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)$""")
+	private val VISIBILITY_MILES = Regex("""^([MP])?(?:(\d{1,2})/(\d{1,2})|(\d{1,2}))SM$""")
+	private val VISIBILITY_WHOLE_MILES = Regex("""^\d$""")
+	private val VISIBILITY_METERS = Regex("""^\d{4}$""")
+	private val WEATHER = Regex("""^(-|\+|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(?:((?:DZ|RA|SN|SG|IC|PL|GR|GS|UP)+)|(BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS))?$""")
+	private val TREND = setOf("NOSIG", "BECMG", "TEMPO")
+	private val REMARK_RAIN = Regex("""^P(\d{4})$""")
+	private val RAIN_GAUGE = Regex("""^A[O0]2A?$""")
 	private val BODY_TEMPERATURES = Regex("""^(M?\d{2})/(M?\d{2})?$""")
 	private val CLOUD_LAYER = Regex("""^(FEW|SCT|BKN|OVC|VV)(\d{3}|///)""")
 	private val REMARK_TEMPERATURES = Regex("""^T([01])(\d{3})(?:([01])(\d{3}))?$""")
@@ -44,39 +68,167 @@ object Metar
 		return minOf(100, Math.floor(rh + 0.5).toInt())
 	}
 
-	/** One METAR's values by sensor ID (0-6, see CLAUDE.md), store-ready; a value the METAR does
+	private fun hundredths(value: Double): String = String.format(java.util.Locale.US, "%.2f", value)
+
+	/** m/s from a METAR speed, rounded to hundredths first, then tenths, as NOAA's GHCNh does for
+	 *  wind speed: 17 kt = 8.745 m/s -> 8.75 -> 8.8 (one rounding would give 8.7). */
+	private fun metersPerSecond(speed: Int, unit: String): Double {
+		val mps = speed * (if (unit == "KT") KNOTS_TO_MPS else 1.0)
+		return Math.round(Math.round(mps * 100) / 100.0 * 10) / 10.0
+	}
+
+	/** One present weather group (`-RA`, `+TSRA`, `FZFG`, `VCSH`, ...) as a WMO code table 4677
+	 *  number, null for a token that is not a weather group or has no code (`UP` alone: table 4677
+	 *  has no code for precipitation of unknown type). Where NOAA's GHCNh columns `pres_wx_MW1-3`
+	 *  give a code for a group, this is the code it gives most (2026, all 304 stations; NOAA fills
+	 *  them for only part of the METARs, so they are a guide, not a source); the rest follows the
+	 *  table. A METAR does not say intermittent or continuous, so precipitation takes the
+	 *  continuous codes, as NOAA does:
+	 *  - obscurations: BR 10, FG 45 (MIFG 12, BCFG and PRFG 45, FZFG 49, VCFG 40), FU and VA 04,
+	 *    HZ 05, DU and SA 06 (DR 07, BL 30), PY 07, PO 08, SQ 18, FC 19, SS and DS 31 (+ 34, VC 09);
+	 *  - TS 17 without precipitation, 95 with it, 96 with hail (GR, GS), 97 heavy, 99 heavy with
+	 *    hail; VCTS 17, VCSH and VC with precipitation 16;
+	 *  - precipitation, per type, light / moderate / heavy: DZ 51/53/55, RA 61/63/65, SN 71/73/75,
+	 *    FZDZ 56/57/57, FZRA 66/67/67, SHRA 80/81/81, SHSN 85/86/86, GS 87/88/88, GR 89/90/90,
+	 *    IC 76, SG 77, PL 79; rain or drizzle with snow 68/69/69 (SH 83/84/84), drizzle with rain
+	 *    58/59/59; BLSN 38 (+ 39), DRSN 36 (+ 37); several types: the highest code.
+	 *  NOAA's own exception: a thunderstorm with hail is 96 here, where NOAA gives 89 (hail
+	 *  showers) next to 17, which would rank it below a thunderstorm with rain. */
+	private fun weatherCode(token: String): Int? {
+		val m = WEATHER.matchEntire(token) ?: return null
+		val intensity = m.groupValues[1]
+		val descriptor = m.groupValues[2]
+		val types = m.groupValues[3].chunked(2)
+		val other = m.groupValues[4]
+		val light = intensity == "-"
+		val heavy = intensity == "+"
+		val vicinity = intensity == "VC"
+		fun byIntensity(l: Int, mod: Int, h: Int) = if (light) l else if (heavy) h else mod
+
+		if (other.isNotEmpty()) return when (other) {
+			"BR" -> 10
+			"FG" -> when {
+				vicinity -> 40
+				descriptor == "MI" -> 12
+				descriptor == "FZ" -> 49
+				else -> 45
+			}
+			"FU", "VA" -> 4
+			"HZ" -> 5
+			"DU", "SA" -> when (descriptor) {
+				"BL" -> 30
+				"DR" -> 7
+				else -> 6
+			}
+			"PY" -> 7
+			"PO" -> 8
+			"SQ" -> 18
+			"FC" -> 19
+			else -> if (descriptor == "TS") 98 else if (vicinity) 9 else if (heavy) 34 else 31  // SS, DS
+		}
+		if (descriptor == "TS") {
+			if (vicinity || types.isEmpty()) return 17
+			val hail = "GR" in types || "GS" in types
+			return if (hail) (if (heavy) 99 else 96) else (if (heavy) 97 else 95)
+		}
+		if (descriptor == "BL" && "SN" in types) return if (heavy) 39 else 38
+		if (descriptor == "DR" && "SN" in types) return if (heavy) 37 else 36
+		if (vicinity && (descriptor == "SH" || types.isNotEmpty())) return 16
+		if (types.isEmpty()) return null  // a descriptor alone ("SH", "-DR")
+
+		val shower = descriptor == "SH"
+		val freezing = descriptor == "FZ"
+		val codes = mutableListOf<Int>()
+		val liquid = "RA" in types || "DZ" in types
+		if (liquid && "SN" in types && !freezing) {
+			codes += if (shower) byIntensity(83, 84, 84) else byIntensity(68, 69, 69)
+		} else if ("RA" in types && "DZ" in types && !freezing && !shower) {
+			codes += byIntensity(58, 59, 59)
+		} else {
+			for (t in types) when (t) {
+				"DZ" -> codes += if (freezing) byIntensity(56, 57, 57) else byIntensity(51, 53, 55)
+				"RA" -> codes += if (freezing) byIntensity(66, 67, 67) else if (shower) byIntensity(80, 81, 81) else byIntensity(61, 63, 65)
+				"SN" -> codes += if (shower) byIntensity(85, 86, 86) else byIntensity(71, 73, 75)
+			}
+		}
+		for (t in types) when (t) {
+			"IC" -> codes += 76
+			"SG" -> codes += 77
+			"PL" -> codes += 79
+			"GS" -> codes += byIntensity(87, 88, 88)
+			"GR" -> codes += byIntensity(89, 90, 90)
+		}
+		return codes.maxOrNull()
+	}
+
+	/** Table 4677's order for picking one code: the highest, except that 17 (thunderstorm without
+	 *  precipitation) ranks above 20-49. */
+	private fun weatherRank(code: Int): Double = if (code == 17) 49.5 else code.toDouble()
+
+	/** One METAR's values by channel (the constants above), store-ready; a value the METAR does
 	 *  not carry is left out.
 	 *  - 0 temperature, 1 dew point (C): the remark's T group in tenths (T00281056 -> 2.8, -5.6),
 	 *    else the body's whole degrees (03/M06).
 	 *  - 2 relative humidity (%): computed from those two ([relativeHumidity]).
 	 *  - 3 sea level pressure (hPa): the remark's SLP group (SLP338 -> 1033.8, SLP998 -> 999.8);
 	 *    SLPNO or none: left out.
-	 *  - 4 wind direction (degrees), 5 wind speed (m/s, NOAA's rounding): dddssKT (or MPS), gusts ignored; a
+	 *  - 4 wind direction (degrees), 5 wind speed (m/s, NOAA's rounding): dddssKT (or MPS); a
 	 *    variable (VRB) or calm (000) wind has a speed but no direction.
-	 *  - 6 clouds: the most covered layer, i.e. the total cover (each METAR layer counts the ones
+	 *  - 6 rain (mm): the remark's P group, hundredths of an inch since the last routine METAR,
+	 *    rounded half up to tenths of a mm (P0001 -> 0.3, P0006 -> 1.5); P0000 (a trace) is 0.0. A
+	 *    station with a rain gauge (AO2, AO2A, or the typo A02) and no P group had no rain: 0.0.
+	 *    PNO (gauge out of service), and a station without a gauge (AO1, or no AOx at all) without a
+	 *    P group: left out.
+	 *  - 7 wind gust (m/s, rounded like wind speed): the G of the wind group (21017G39KT). None:
+	 *    left out, which means no significant gusts (a METAR reports one only when the wind varies
+	 *    by 10 kt or more). A gust not above the wind speed, or above 150 kt, is a typo: left out.
+	 *  - 8 clouds: the most covered layer, i.e. the total cover (each METAR layer counts the ones
 	 *    below it): FEW 2, SCT 4, BKN 6, OVC and VV (sky obscured) 10, CLR/SKC/NCD/NSC/CAVOK 0. No
 	 *    cloud group: left out, not taken as clear.
-	 *  Only the body (before RMK) is read for wind, temperatures and clouds, so remarks such as
-	 *  "FEW CB" cannot pass for a layer. */
+	 *  - 9 present weather: the body's weather groups as one WMO 4677 code ([weatherCode]), the
+	 *    highest by table 4677's order ([weatherRank]): -RA BR -> 61. None: left out, which means no
+	 *    significant weather.
+	 *  - 10 visibility (km, hundredths): the body's prevailing visibility in statute miles (10SM ->
+	 *    16.09, 1 1/2SM -> 2.41) or meters (9999 -> 10.00); M1/4SM ("less than") and P6SM ("more
+	 *    than") give their bound.
+	 *  Only the body (before RMK) is read for wind, visibility, weather, temperatures and clouds,
+	 *  so remarks such as "FEW CB" cannot pass for a layer; a trend (NOSIG, BECMG, TEMPO) ends the
+	 *  body. */
 	@JvmStatic
 	fun parse(metar: String): Map<Int, String> {
 		val tokens = metar.trim().split(Regex("""\s+"""))
 		val rmk = tokens.indexOf("RMK").let { if (it < 0) tokens.size else it }
-		val body = tokens.subList(0, rmk)
+		val time = tokens.indexOfFirst { it.length == 7 && it.endsWith("Z") && it.substring(0, 6).all(Char::isDigit) }
+		val trend = tokens.subList(0, rmk).indexOfFirst { it in TREND }.let { if (it < 0) rmk else it }
+		val body = tokens.subList(0, trend)
 		val remarks = tokens.subList(rmk, tokens.size)
 		val values = sortedMapOf<Int, String>()
 
 		var temperature: Double? = null
 		var dewPoint: Double? = null
 		var cover: Int? = null
-		for (token in body) {
+		var weather: Int? = null
+		for ((i, token) in body.withIndex()) {
 			WIND.matchEntire(token)?.let { m ->
-				// Rounded to hundredths first, then tenths, as NOAA's GHCNh does: 17 kt = 8.745 m/s ->
-				// 8.75 -> 8.8 (one rounding would give 8.7).
-				val speed = m.groupValues[2].toDouble() * (if (m.groupValues[3] == "KT") KNOTS_TO_MPS else 1.0)
-				values[5] = tenths(Math.round(speed * 100) / 100.0)
+				val unit = m.groupValues[4]
+				val speed = m.groupValues[2].toInt()
+				values[WIND_SPEED] = tenths(metersPerSecond(speed, unit))
 				val direction = m.groupValues[1]
-				if (direction != "VRB" && direction != "000") values[4] = direction.toInt().toString()
+				if (direction != "VRB" && direction != "000") values[WIND_DIRECTION] = direction.toInt().toString()
+				m.groupValues[3].takeIf { it.isNotEmpty() }?.toInt()?.let { gust ->
+					val knots = if (unit == "KT") gust else Math.round(gust / KNOTS_TO_MPS).toInt()
+					if (gust > speed && knots <= 150) values[WIND_GUST] = tenths(metersPerSecond(gust, unit))
+				}
+			}
+			if (VISIBILITY !in values) {
+				VISIBILITY_MILES.matchEntire(token)?.let { m ->
+					var miles = if (m.groupValues[2].isNotEmpty()) m.groupValues[2].toDouble() / m.groupValues[3].toDouble() else m.groupValues[4].toDouble()
+					if (m.groupValues[2].isNotEmpty() && i > 0 && VISIBILITY_WHOLE_MILES.matches(body[i - 1])) miles += body[i - 1].toInt()
+					values[VISIBILITY] = hundredths(Math.round(miles * 1.609344 * 100) / 100.0)
+				}
+				if (i > time && time >= 0 && VISIBILITY_METERS.matches(token)) {
+					values[VISIBILITY] = if (token == "9999") "10.00" else hundredths(token.toInt() / 1000.0)  // 9999: 10 km or more
+				}
 			}
 			BODY_TEMPERATURES.matchEntire(token)?.let { m ->
 				fun whole(s: String) = if (s.startsWith("M")) -s.substring(1).toDouble() else s.toDouble()
@@ -85,7 +237,13 @@ object Metar
 			}
 			CLOUD_LAYER.find(token)?.let { m -> cover = maxOf(cover ?: 0, CLOUD_COVER.getValue(m.groupValues[1])) }
 			if (token in CLEAR_SKY) cover = maxOf(cover ?: 0, 0)
+			if (i > time && time >= 0) weatherCode(token)?.let { c ->
+				if (weather.let { it == null || weatherRank(c) > weatherRank(it) }) weather = c
+			}
 		}
+		var gauge = false
+		var rain: String? = null
+		var gaugeOut = false
 		for (token in remarks) {
 			REMARK_TEMPERATURES.matchEntire(token)?.let { m ->
 				fun signed(sign: String, digits: String) = (if (sign == "1") -1 else 1) * digits.toInt() / 10.0
@@ -94,16 +252,28 @@ object Metar
 			}
 			REMARK_SEA_LEVEL_PRESSURE.matchEntire(token)?.let { m ->
 				val tenthsHpa = m.groupValues[1].toInt()
-				values[3] = tenths((if (tenthsHpa < 500) 10000 + tenthsHpa else 9000 + tenthsHpa) / 10.0)
+				values[PRESSURE] = tenths((if (tenthsHpa < 500) 10000 + tenthsHpa else 9000 + tenthsHpa) / 10.0)
+			}
+			if (RAIN_GAUGE.matches(token)) gauge = true
+			if (token == "PNO") gaugeOut = true
+			REMARK_RAIN.matchEntire(token)?.let { m ->
+				// hundredths of an inch * 0.254 mm, half up, in integers: (n * 254 + 50) / 100 tenths
+				val tenthsMm = (m.groupValues[1].toInt() * 254 + 50) / 100
+				rain = "${tenthsMm / 10}.${tenthsMm % 10}"
 			}
 		}
 
-		temperature?.let { values[0] = tenths(it) }
-		dewPoint?.let { values[1] = tenths(it) }
+		temperature?.let { values[TEMPERATURE] = tenths(it) }
+		dewPoint?.let { values[DEW_POINT] = tenths(it) }
 		val t = temperature
 		val d = dewPoint
-		if (t != null && d != null) values[2] = relativeHumidity(t, d).toString()
-		cover?.let { values[6] = it.toString() }
+		if (t != null && d != null) values[RELATIVE_HUMIDITY] = relativeHumidity(t, d).toString()
+		when {
+			rain != null -> values[RAIN] = rain!!
+			gauge && !gaugeOut -> values[RAIN] = "0.0"
+		}
+		cover?.let { values[CLOUDS] = it.toString() }
+		weather?.let { values[PRESENT_WEATHER] = it.toString() }
 		return values
 	}
 }

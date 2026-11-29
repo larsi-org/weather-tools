@@ -1,6 +1,9 @@
 # Plan: channels 6-10 (rain, gust, clouds, present weather, visibility)
 
-Status (2026-11-29): planned, nothing built yet.
+Status (2026-11-29): `Metar.kt` parses all 11 channels, with tests (section 4 has the check against
+all of 2026). Not built yet: `Ghcnh.kt` reading 6, 7, 9 and 10 from the METAR, the table option, the
+rebuild, the site, the CYD. The jars must not be deployed before the rebuild: AviationWeather now
+writes clouds to channel 8.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
 to match a hobby weather station and EPW files. Both writers now read the raw METAR (AWC live,
@@ -82,11 +85,19 @@ applicable code (17, thunderstorm without precipitation, ranks above 20-49), so 
 the groups is stored: `-RA BR` is 61 (light rain), not 10 (mist). Higher numbers are roughly more
 severe weather, which makes the channel usable as a filter.
 
-The mapping follows NOAA's in GHCNh's `pres_wx_MW1-3` columns, which take the continuous codes
-since a METAR does not say intermittent: `-RA` 61, `RA` 63, `+RA` 65, `-SN` 71, `-DZ` 51, `TS` 17,
-`BR` 10, `FU` 04 (all seen in kroc 2026). The full table goes into `Metar.kt`'s header with the
-first build, measured against NOAA's codes (section 4). Not to be mixed up with the `pres_wx_AW`
-columns, which are table 4680 (automatic stations: 61 light rain, 62 moderate, fog 30-35).
+Where NOAA's GHCNh columns `pres_wx_MW1-3` give a code for a group, the mapping takes the code
+NOAA gives most; the rest follows the table. NOAA takes the continuous codes since a METAR does
+not say intermittent: `-RA` 61, `RA` 63, `+RA` 65, `-SN` 71, `-DZ` 51, `TS` 17, `BR` 10, `FU` 04.
+The full table is in `Metar.weatherCode`'s comment. One exception: a thunderstorm with hail is 96,
+where NOAA gives 89 (hail showers) next to 17, which would rank it below a thunderstorm with rain.
+`UP` (unknown precipitation, automated stations) has no code in table 4677 and stores nothing,
+except with `TS` (95). Not to be mixed up with the `pres_wx_AW` columns, which are table 4680
+(automatic stations: 61 light rain, 62 moderate, fog 30-35).
+
+NOAA's columns are not a source: they are filled for only part of the METARs (of 14,602 METARs
+with `-SN` in 2026, 1,728 have a code), and they also code weather the remarks report in the
+distance (`SHRA DSNT W` as 81, `FU DSNT N` as 04). Channel 9 is the weather at the station, from
+the body only.
 
 A METAR without present weather stores no value, so the channel is sparse (kroc 2026: 584 of 7,672
 hours). An hour with other channels but no channel 9 had no significant weather.
@@ -98,8 +109,9 @@ and 9 and the sun's altitude, not stored data. "Icy" is `FZRA`, `FZDZ`, `PL` or 
 ### 10 - Visibility (km)
 
 The body's prevailing visibility, in statute miles (`10SM`, `1 1/2SM`, `M1/4SM`), converted to km
-the way GHCNh stores it (`1/2SM` = 0.805). US METARs cap it at 10 SM (about 16.1 km), so it is
-at the cap most hours; the interesting values are fog, heavy snow and smoke.
+and rounded to hundredths (`10SM` = 16.09, `1/2SM` = 0.80); `M1/4SM` (less than) and `P6SM` (more
+than) give their bound, meters (outside the US) are read too (`9999` = 10.00). US METARs cap it
+at 10 SM, so it is at the cap most hours; the interesting values are fog, heavy snow and smoke.
 
 ## 3. The writers
 
@@ -110,14 +122,13 @@ group, else the latest; METARs only, no SPECIs). The new channels come from the 
   above (trace, `AO2` without `P`, `PNO`, `AO1`, gusts, several weather groups, fractional and
   `M` visibility). AviationWeather stores what it returns. Its `CHANNELS` list (the delete before
   an insert) becomes 0-10.
-- **`Ghcnh.kt`** keeps reading GHCNh's quality-checked columns where one exists and agrees with
-  the METAR text: `wind_gust` and `visibility` like 0-5 (`_Report_Type` FM15, good `_Quality_Code`).
-  Rain and present weather come from `Metar.kt` on the `REM` METAR: GHCNh leaves `precipitation`
-  empty for dry hours (kroc 2026 at :54: 5,603 hours without a `P` group are empty, 217 are 0.0,
-  36 have a value; `P0000` is 0.0 with measurement code `T`, 1,229 hours; `P0006` and up, 587
-  hours, hold the amount), and parsing the text gives both writers the same rule. The 253 hours
-  with a value but no `P` group get checked before the load (likely 3- or 6-hour totals, or
-  another source's report). Clouds stay as now (`sky_cover_summation`).
+- **`Ghcnh.kt`** reads 6, 7, 9 and 10 with `Metar.kt` from the `REM` METAR, not from GHCNh's
+  columns; 0-5 and clouds stay as now (columns, `sky_cover_summation`). The columns would make the
+  two writers disagree: GHCNh mixes two source streams (rows whose `REM` is `METAR ...=` and plain
+  ones) that convert differently (a 17 kt gust is 8.8 in one and 8.7 in the other, 10 SM is 16.093
+  or 16.09 km, `P0001` 0.2 or 0.3 mm); `precipitation` is empty for dry hours and holds 6-hour
+  totals in some hours without a `P` group (KDEN `60008` as 2.0); `M1/4SM` is 6.44 km in one
+  stream and 0.0 in the other.
 - **The other repo's reader** (cyd-station's `Metar.cpp`, the board's own METAR parser) follows
   the same rules and test vectors, after the site (section 5).
 
@@ -126,11 +137,26 @@ ship.
 
 ## 4. Checks before the load
 
-- `MetarTest.kt` with the vectors above.
-- `Metar.kt` against GHCNh's columns on all 2025 and 2026 files: gust, visibility and rain
-  against `wind_gust`, `visibility` and `precipitation` (with the dry-hour rule), present weather
-  against the highest `pres_wx_MW` code. Differences are listed and each one is either a parser
-  fix or a written-down exception, like the humidity rounding of channel 2.
+- `MetarTest.kt` with the vectors above (done, all pass).
+- `Metar.kt` against GHCNh's columns on every FM15 METAR of 2026, all 304 stations (2,390,773;
+  done 2026-11-29):
+
+  | Channel | Equal | Within 0.1 (the other stream's rounding) | Different | Only `Metar.kt` | Only GHCNh |
+  |---|---|---|---|---|---|
+  | 6 rain | 286,314 | 16,810 | 7,991 | 1,959,302 | 1,827 |
+  | 7 gust | 323,735 | 39,142 | 0 | 18 | 40 |
+  | 9 present weather | 141,816 | - | 738 | 121,675 | 8,424 |
+  | 10 visibility | 1,765,973 | 617,038 | 1,367 | 128 | 42 |
+
+  - Rain: every difference is an hour without a `P` group where GHCNh has a 6-hour total;
+    "only `Metar.kt`" is the 0.0 of dry hours at a gauge; "only GHCNh" is 0.0 at stations
+    without `AO2` or with `PNO`.
+  - Gust: "only `Metar.kt`" and "only GHCNh" are typos (`G250KT`, a gust below the wind speed,
+    `21014G17` without `KT`); `Metar.kt` leaves out a gust not above the speed or above 150 kt.
+  - Present weather: "only GHCNh" is weather from the remarks (`SHRA DSNT W`), "only `Metar.kt`"
+    the METARs NOAA left uncoded; most differences are NOAA's remarks codes too (`TS ... SHRA VC`
+    as 81) and `BR FU` (10 here, the higher code, 04 at NOAA).
+  - Visibility: 1,357 of the differences are NOAA's `M1/4SM` as 6.44 km.
 - AviationWeather against the GHCNh load for the 30 days both cover: every channel equal per
   station-hour (the same kind of check as cyd-station's C++ parser against larsi.org: 412 hours,
   0 differences, 2026-11-29).
@@ -147,10 +173,12 @@ statement is shown to Lars first.
 
 1. Pause the aviationweather Jenkins job.
 2. `CREATE TABLE log_new LIKE log;`
-3. `ghcnh.jar load` 2025 to now into `log_new` (download the current files first).
+3. `ghcnh.jar load 2026` into `log_new` (download the current files first). 2026 only at first,
+   to see how big the table gets. The site then shows 2026 only, until 2025 is loaded into the
+   live table (`ghcnh.jar load 2025`; its runs only replace their own hours).
 4. `aviationweather.jar fill --days 30` into `log_new`: the hours after GHCNh's last.
-5. Compare `log_new` with `log`: channels 0-5 equal, 8 equal to the old 6, row counts per channel,
-   size.
+5. Compare `log_new` with `log` over 2026: channels 0-5 equal, 8 equal to the old 6, row counts
+   per channel, size.
 6. `RENAME TABLE log TO log_old, log_new TO log;` (one statement, atomic).
 7. Deploy the site's changes (below) right away, clear `api/weather/history`'s file cache, and
    load every weather page.

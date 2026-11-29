@@ -12,24 +12,24 @@ class MetarTest
 	fun `parse reads a full METAR, the remark's T group and SLP included`() {
 		// KROC, GeoNames 2026-11-24 (its own fields: humidity 53, clouds "overcast")
 		val v = Metar.parse("KROC 241754Z 33010KT 10SM OVC035 03/M06 A3050 RMK AO2 SLP338 T00281056 10033 21006 50007")
-		assertEquals(mapOf(0 to "2.8", 1 to "-5.6", 2 to "54", 3 to "1033.8", 4 to "330", 5 to "5.1", 6 to "10"), v)
+		assertEquals(mapOf(0 to "2.8", 1 to "-5.6", 2 to "54", 3 to "1033.8", 4 to "330", 5 to "5.1", 6 to "0.0", 8 to "10", 10 to "16.09"), v)
 	}
 
 	@Test
 	fun `parse takes the most covered cloud layer, not the lowest`() {
 		// GeoNames called these "broken clouds", "few clouds" and "broken clouds" (2026-11-24)
-		assertEquals("10", Metar.parse("KSEA 241753Z 10014G25KT 10SM BKN075 BKN095 OVC120 12/00 A2982 RMK AO2 SLP105 T01220000")[6])
-		assertEquals("10", Metar.parse("KMIA 241753Z 36005KT 10SM FEW027 BKN060 OVC140 24/21 A2997 RMK AO2 SLP148 T02390211")[6])
-		assertEquals("6", Metar.parse("KORD 241651Z 35007KT 10SM BKN031 BKN250 03/M04 A3056 RMK AO2 SLP356 T00331044")[6])
-		assertEquals("2", Metar.parse("KDEN 241753Z 21010KT 10SM FEW090 FEW200 08/M09 A3028 RMK AO2 SLP252 T00831089")[6])
-		assertEquals("4", Metar.parse("KSAN 241751Z 18003KT 10SM SCT200 19/07 A3019 RMK AO2 SLP224 T01940067")[6])
+		assertEquals("10", Metar.parse("KSEA 241753Z 10014G25KT 10SM BKN075 BKN095 OVC120 12/00 A2982 RMK AO2 SLP105 T01220000")[Metar.CLOUDS])
+		assertEquals("10", Metar.parse("KMIA 241753Z 36005KT 10SM FEW027 BKN060 OVC140 24/21 A2997 RMK AO2 SLP148 T02390211")[Metar.CLOUDS])
+		assertEquals("6", Metar.parse("KORD 241651Z 35007KT 10SM BKN031 BKN250 03/M04 A3056 RMK AO2 SLP356 T00331044")[Metar.CLOUDS])
+		assertEquals("2", Metar.parse("KDEN 241753Z 21010KT 10SM FEW090 FEW200 08/M09 A3028 RMK AO2 SLP252 T00831089")[Metar.CLOUDS])
+		assertEquals("4", Metar.parse("KSAN 241751Z 18003KT 10SM SCT200 19/07 A3019 RMK AO2 SLP224 T01940067")[Metar.CLOUDS])
 	}
 
 	@Test
 	fun `parse reads clear sky as 0 and leaves clouds out when the METAR has no cloud group`() {
-		assertEquals("0", Metar.parse("KTUS 241753Z 12017G26KT 10SM CLR 18/M02 A3020 RMK AO2 SLP208 T01781022")[6])
-		assertEquals("0", Metar.parse("EDDF 241750Z 24008KT CAVOK 09/02 Q1021")[6])
-		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 09/02 A3001 RMK AO2")[6])
+		assertEquals("0", Metar.parse("KTUS 241753Z 12017G26KT 10SM CLR 18/M02 A3020 RMK AO2 SLP208 T01781022")[Metar.CLOUDS])
+		assertEquals("0", Metar.parse("EDDF 241750Z 24008KT CAVOK 09/02 Q1021")[Metar.CLOUDS])
+		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 09/02 A3001 RMK AO2")[Metar.CLOUDS])
 	}
 
 	@Test
@@ -40,7 +40,10 @@ class MetarTest
 		assertEquals("-4.4", v[1])
 		assertEquals("100", v[2])
 		assertEquals("999.8", v[3])  // SLP998: below 500 is 10xx.x, from 500 9xx.x
-		assertEquals("10", v[6])
+		assertEquals("1.5", v[Metar.RAIN])  // P0006
+		assertEquals("10", v[Metar.CLOUDS])
+		assertEquals("73", v[Metar.PRESENT_WEATHER])  // SN 73 outranks FZFG 49
+		assertEquals("0.80", v[Metar.VISIBILITY])  // 1/2SM
 	}
 
 	@Test
@@ -70,14 +73,130 @@ class MetarTest
 
 	@Test
 	fun `parse ignores cloud words in the remarks`() {
-		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 20/10 A3001 RMK AO2 FEW020 CB DSNT W")[6])
+		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 20/10 A3001 RMK AO2 FEW020 CB DSNT W")[Metar.CLOUDS])
 	}
 
 	@Test
 	fun `parse reads past a leading report type, as AWC sends it`() {
 		// AWC rawOb, KROC 2026-11-11 05:54
 		val v = Metar.parse("METAR KROC 110554Z 24005KT 10SM FEW070 04/03 A2996 RMK AO2 SLP149 T00390028 10122 20039 50001 $")
-		assertEquals(mapOf(0 to "3.9", 1 to "2.8", 2 to "93", 3 to "1014.9", 4 to "240", 5 to "2.6", 6 to "2"), v)
+		assertEquals(mapOf(0 to "3.9", 1 to "2.8", 2 to "93", 3 to "1014.9", 4 to "240", 5 to "2.6", 6 to "0.0", 8 to "2", 10 to "16.09"), v)
+	}
+
+	@Test
+	fun `parse reads rain from the P group, a trace as 0, and no P group at a gauge as 0`() {
+		// GHCNh 2026: KLAA 09 13:53, KLAA 19 14:53, KROC 27 04:54, KLAA 01 00:53
+		assertEquals("1.8", Metar.parse("METAR KLAA 091353Z AUTO 02012G18KT 1/2SM SN FZFG VV005 M02/M02 A3000 RMK AO2 SNB1254 SLP170 P0007 T10171022 \$")[Metar.RAIN])
+		assertEquals("0.3", Metar.parse("METAR KLAA 191453Z AUTO 00000KT 3/4SM -SN BR OVC021 M03/M04 A3037 RMK AO2 SLP301 P0001 60001 T10331044 53016 \$")[Metar.RAIN])
+		assertEquals("0.0", Metar.parse("KROC 270454Z 34012KT 5SM -RA BR BKN010 OVC017 04/03 A2984 RMK AO2 PK WND 33026/0427 RAB52 SLP110 P0000 T00440033 4019400")[Metar.RAIN])
+		assertEquals("0.0", Metar.parse("METAR KLAA 010053Z AUTO 20009KT 10SM CLR 03/M05 A3007 RMK AO2 SLP207 T00331050 \$")[Metar.RAIN])
+		assertEquals("0.0", Metar.parse("METAR KBLV 051357Z 06011KT 1/4SM +SN FZFG VV009 M04/M05 A3014 RMK AO2A CIG 009V011 SLP215 \$")[Metar.RAIN])
+		assertEquals("0.0", Metar.parse("KDEN 020553Z 08008KT 10SM FEW110 FEW220 19/10 A2997 RMK A02 SLP061 T01940100")[Metar.RAIN])  // A02: NOAA's typo for AO2
+	}
+
+	@Test
+	fun `parse leaves rain out when the gauge is out or the station has none`() {
+		assertNull(Metar.parse("METAR KEYW 151653Z COR 16014G21 10SM FEW018 28/23 A3002 RMK AO2 LTG DSNT N SLP171 T02830228 PNO \$")[Metar.RAIN])
+		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 09/02 A3001 RMK AO1 SLP165")[Metar.RAIN])
+		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 09/02 A3001")[Metar.RAIN])
+		// a P group counts without AO2 too
+		assertEquals("0.5", Metar.parse("KXYZ 241750Z 24008KT 10SM -RA OVC010 09/08 A3001 RMK P0002")[Metar.RAIN])
+	}
+
+	@Test
+	fun `parse reads the gust and rounds it like the wind speed`() {
+		assertEquals("20.1", Metar.parse("KROC 092054Z 21017G39KT 10SM SCT035 14/09 A2966")[Metar.WIND_GUST])  // 20.063 m/s
+		assertEquals("8.8", Metar.parse("METAR KSUS 070254Z 24008G17KT 10SM CLR 22/14 A2986 RMK AO2 SLP106 T02220144")[Metar.WIND_GUST])  // 8.745 m/s
+		assertEquals("26.2", Metar.parse("METAR KLAA 161853Z AUTO 35025G51KT 9SM CLR 06/M13 A3006 RMK AO2 PK WND 34051/1848 SLP183 T00561133 \$")[Metar.WIND_GUST])
+		assertEquals("12.0", Metar.parse("UUEE 241750Z 27006G12MPS 9999 BKN020 M02/M05 Q1015")[Metar.WIND_GUST])
+		assertNull(Metar.parse("KROC 101053Z 28010KT 10SM CLR 11/02 A2992")[Metar.WIND_GUST])
+	}
+
+	@Test
+	fun `parse leaves out a gust that is a typo`() {
+		// GHCNh 2026, KOUN: a gust of 250 kt, and one below the wind speed
+		assertNull(Metar.parse("METAR KOUN 052245Z 18015G250KT 10SM CLR 22/06 A2970")[Metar.WIND_GUST])
+		assertNull(Metar.parse("METAR KOUN 221945Z 31019G15KT 10SM CLR 08/M11 A3065")[Metar.WIND_GUST])
+	}
+
+	@Test
+	fun `parse reads visibility in miles, with fractions and bounds, or in meters`() {
+		fun vis(metar: String) = Metar.parse(metar)[Metar.VISIBILITY]
+		assertEquals("16.09", vis("KROC 101053Z 28010KT 10SM CLR 11/02 A2992"))
+		assertEquals("2.41", vis("KROC 101053Z 28010KT 1 1/2SM BR OVC004 11/11 A2992"))
+		assertEquals("0.40", vis("KROC 101053Z 28010KT 1/4SM FG VV002 11/11 A2992"))
+		assertEquals("0.40", vis("KROC 101053Z AUTO 28010KT M1/4SM FG VV002 11/11 A2992"))  // less than 1/4: its bound
+		assertEquals("9.66", vis("KROC 101053Z 28010KT P6SM SKC 11/02 A2992"))
+		assertEquals("10.00", vis("UUEE 241750Z 27006MPS 9999 BKN020 M02/M05 Q1015"))
+		assertEquals("0.80", vis("EDDF 241750Z 24008KT 0800 FG VV001 02/02 Q1021"))
+		assertNull(vis("KLAA 220153Z AUTO VCTS 19/14 A2989 RMK AO2"))  // no visibility group
+	}
+
+	@Test
+	fun `parse codes present weather by WMO table 4677, the highest group`() {
+		fun wx(group: String) = Metar.parse("KXYZ 241750Z 24008KT 3SM $group OVC010 02/01 A3001 RMK AO2")[Metar.PRESENT_WEATHER]
+		// the codes NOAA gives in GHCNh (pres_wx_MW1) for these groups
+		assertEquals("10", wx("BR"))
+		assertEquals("61", wx("-RA"))
+		assertEquals("63", wx("RA"))
+		assertEquals("65", wx("+RA"))
+		assertEquals("71", wx("-SN"))
+		assertEquals("73", wx("SN"))
+		assertEquals("75", wx("+SN"))
+		assertEquals("51", wx("-DZ"))
+		assertEquals("53", wx("DZ"))
+		assertEquals("45", wx("FG"))
+		assertEquals("12", wx("MIFG"))
+		assertEquals("45", wx("BCFG"))
+		assertEquals("49", wx("FZFG"))
+		assertEquals("40", wx("VCFG"))
+		assertEquals("5", wx("HZ"))
+		assertEquals("4", wx("FU"))
+		assertEquals("6", wx("DU"))
+		assertEquals("30", wx("BLDU"))
+		assertEquals("38", wx("BLSN"))
+		assertEquals("17", wx("TS"))
+		assertEquals("17", wx("VCTS"))
+		assertEquals("16", wx("VCSH"))
+		assertEquals("95", wx("-TSRA"))
+		assertEquals("95", wx("TSRA"))
+		assertEquals("97", wx("+TSRA"))
+		assertEquals("80", wx("-SHRA"))
+		assertEquals("81", wx("SHRA"))
+		assertEquals("85", wx("-SHSN"))
+		assertEquals("66", wx("-FZRA"))
+		assertEquals("67", wx("FZRA"))
+		assertEquals("56", wx("-FZDZ"))
+		assertEquals("57", wx("FZDZ"))
+		assertEquals("68", wx("-RASN"))
+		assertEquals("68", wx("-SNRA"))
+		assertEquals("79", wx("-PL"))
+		assertEquals("89", wx("-RAGR"))
+		assertEquals("18", wx("SQ"))
+		assertEquals("8", wx("PO"))
+		// where NOAA gives none: the table
+		assertEquals("96", wx("TSRAGR"))  // NOAA: 17 and 89
+		assertEquals("99", wx("+TSRAGR"))
+		assertEquals("79", wx("-FZRAPL"))  // the highest type: ice pellets 79 over freezing rain 66
+		assertEquals("58", wx("-DZRA"))
+		assertEquals("19", wx("+FC"))
+		assertEquals("95", wx("TSUP"))
+		assertNull(wx("UP"))  // table 4677 has no code for unknown precipitation
+		assertNull(wx("-DR"))
+	}
+
+	@Test
+	fun `parse picks one code from several groups, a thunderstorm above fog`() {
+		assertEquals("61", Metar.parse("KROC 270154Z 27004KT 3SM -RA BR OVC031 08/08 A2977 RMK AO2 SLP085 P0007 T00780078")[Metar.PRESENT_WEATHER])
+		assertEquals("17", Metar.parse("KXYZ 241750Z 24008KT 1/2SM VCTS FG VV002 20/20 A3001 RMK AO2")[Metar.PRESENT_WEATHER])  // 17 ranks above 20-49
+		assertEquals("95", Metar.parse("KXYZ 241750Z 24008KT 3SM -TSRA BR OVC010 20/19 A3001 RMK AO2")[Metar.PRESENT_WEATHER])
+	}
+
+	@Test
+	fun `parse reads no present weather from the station, the remarks or a trend`() {
+		assertNull(Metar.parse("KROC 101053Z 28010KT 10SM CLR 11/02 A2992 RMK AO2 RAB15E30 TSB20")[Metar.PRESENT_WEATHER])
+		assertNull(Metar.parse("EDDF 241750Z 24008KT 9999 SCT020 09/02 Q1021 TEMPO 4000 -SHRA")[Metar.PRESENT_WEATHER])
+		assertEquals("10", Metar.parse("METAR KDRA 301853Z AUTO 26006KT 5SM BR CLR 26/M06 A2998 RMK AO2")[Metar.PRESENT_WEATHER])
 	}
 
 	@Test

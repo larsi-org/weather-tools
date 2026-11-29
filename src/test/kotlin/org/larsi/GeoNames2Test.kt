@@ -7,6 +7,7 @@ import java.util.TimeZone
 import com.google.gson.JsonParser
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.larsi.util.Metar
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -89,7 +90,7 @@ class GeoNames2Test
 		assertEquals("1015.7", result.values[3]) // sea level pressure, SLP157
 		assertEquals("190", result.values[4]) // wind direction
 		assertEquals("4.6", result.values[5]) // wind speed, knots -> m/s
-		assertEquals("6", result.values[6]) // clouds: FEW060 SCT200 BKN250 -> 6 (GeoNames said "few clouds")
+		assertEquals("6", result.values[Metar.CLOUDS]) // clouds: FEW060 SCT200 BKN250 -> 6 (GeoNames said "few clouds")
 	}
 
 	@Test
@@ -100,7 +101,7 @@ class GeoNames2Test
 		val result = parse(json) as GeoNames2.GeoNamesResult.Success
 
 		assertNull(result.values[4]) // wind direction
-		assertEquals(6, result.values.size) // every other sensor still present
+		assertEquals(8, result.values.size) // every other value still present (rain 0.0 at AO2, visibility)
 	}
 
 	@Test
@@ -110,6 +111,6 @@ class GeoNames2Test
 
 		val result = parse(json) as GeoNames2.GeoNamesResult.Success
 
-		assertEquals("0", result.values[6])
+		assertEquals("0", result.values[Metar.CLOUDS])
 	}
 }

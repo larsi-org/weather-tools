@@ -89,7 +89,7 @@ object AviationWeather
 	const val GROUP_SIZE = 60         // stations per group request: 4 hours of METARs and SPECIs stay well under 400
 	const val MAX_REQUESTS = 90       // per run
 	private const val PAUSE_MS = 1000L
-	private const val CHANNELS = "0,1,2,3,4,5,6"
+	private const val CHANNELS = Metar.CHANNELS
 
 	/** One report as AWC sends it: station, observation time (UTC seconds), METAR or SPECI, raw text. */
 	data class Report(val icao: String, val epoch: Int, val type: String, val raw: String)
