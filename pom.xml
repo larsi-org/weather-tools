@@ -121,21 +121,6 @@
 				<version>3.6.0</version>
 				<executions>
 					<execution>
-						<id>geonames</id>
-						<phase>package</phase>
-						<goals>
-							<goal>shade</goal>
-						</goals>
-						<configuration>
-							<outputFile>${project.build.directory}/geonames.jar</outputFile>
-							<transformers>
-								<transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-									<mainClass>org.larsi.GeoNames2</mainClass>
-								</transformer>
-							</transformers>
-						</configuration>
-					</execution>
-					<execution>
 						<id>ndfd</id>
 						<phase>package</phase>
 						<goals>

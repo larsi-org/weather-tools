@@ -2,10 +2,8 @@ package org.larsi.util
 
 /**
  * Reads a METAR's text into the values `log` stores, the same way NOAA's GHCNh archive reads it.
- * Both live harvesters store from the raw METAR: GeoNames2 (GeoNames' `observation` field, whose
- * own interpreted fields are lossy: its `clouds` names only the lowest layer, and "n/a" means both
- * clear sky and no cloud group) and AviationWeather (AWC's `rawOb`). A leading report type
- * ("METAR KROC ...", as AWC sends it) is read past like the station and time.
+ * AviationWeather stores from AWC's `rawOb`, Ghcnh from the METAR in GHCNh's `REM` column. A
+ * leading report type ("METAR KROC ...", as AWC sends it) is read past like the station and time.
  */
 object Metar
 {

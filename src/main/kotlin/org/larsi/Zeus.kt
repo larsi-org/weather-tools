@@ -163,7 +163,7 @@ object Zeus
 			// display metadata, not per-instance data) and no `user` table (no per-station
 			// ownership), so there's no per-sensor stats table to roll up from either -- this
 			// queries `log` directly just to compute the alerting delta below. location.last_epoch
-			// itself is ingest-owned by GeoNames2 now, not Zeus, so it's never written back here.
+			// itself is ingest-owned by AviationWeather, not Zeus, so it's never written back here.
 			val statsSQL = """
 				SELECT `prefix`, MAX(`epoch`) AS `last_epoch`
 				FROM log

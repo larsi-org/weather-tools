@@ -1,35 +1,13 @@
 package org.larsi.dev
 
 import java.io.File
-import java.io.InputStreamReader
-import java.net.URL
 import java.nio.charset.Charset
-
-import javax.xml.parsers.DocumentBuilderFactory
-import javax.xml.parsers.ParserConfigurationException
-
-import org.w3c.dom.Element
-import org.xml.sax.SAXException
 
 import org.larsi.util.Icao
 
 object Parser
 {
 	val ishData = mutableMapOf<String, String>()
-
-	/**
-	 * @param e   element to be searched
-	 * @param tag enclosing tags
-	 * @return the value of the text within a certain tag
-	 */
-	@JvmStatic
-	fun getTextValue(e: Element, tag: String): String? {
-		val nl = e.getElementsByTagName(tag)
-		if (nl == null || nl.length < 1)
-			return null
-		val n = nl.item(0).firstChild ?: return null
-		return n.nodeValue
-	}
 
 	@JvmStatic
 	fun inStations(call: String): Icao? = Icao.entries.find { it.name == call }
@@ -94,53 +72,8 @@ object Parser
 	}
 
 	@JvmStatic
-	fun parseStations() {
-		val stationsUrl = URL("http://weather.rap.ucar.edu/surface/stations.txt")
-		InputStreamReader(stationsUrl.openStream()).useLines { lines ->
-		for (l in lines) {
-			if (l.length < 83)
-				continue
-
-			// String state = line.substring( 0, 2).toUpperCase();
-			val icao = l.substring(20, 24).uppercase()
-			val priority = l.substring(79, 80)
-			// String country = line.substring(81, 83).toUpperCase();
-
-			if ((priority !in setOf("0", "1", "2", "3", "4", "5") && icao !in setOf("KELM", "KITH", "KROC")) || icao[0] != 'K')
-				continue
-
-			val url = "http://api.geonames.org/weatherIcao?username=larsi&ICAO=$icao"
-			try {
-				val dbf = DocumentBuilderFactory.newInstance()
-				val db = dbf.newDocumentBuilder()
-				val doc = db.parse(URL(url).openStream())
-				doc.documentElement.normalize()
-
-				val root = doc.documentElement
-				val nl = root.getElementsByTagName("observation")
-
-				if (nl != null && nl.length > 0) {
-					val obs = nl.item(0) as Element
-
-					val snm = getTextValue(obs, "stationName")
-					println("$priority { \"$icao\", \"$snm\", \"$priority\" },")
-				}
-			} catch (e: java.io.IOException) {
-				e.printStackTrace()
-			} catch (e: ParserConfigurationException) {
-				e.printStackTrace()
-			} catch (e: SAXException) {
-				e.printStackTrace()
-			}
-		}
-		}
-	}
-
-	@JvmStatic
 	fun main(args: Array<String>) {
 		try {
-			// parseStations();
-
 			parseIshHistory()
 
 			for (entry in ishData.entries)

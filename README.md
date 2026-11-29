@@ -9,15 +9,10 @@ Package root `org.larsi`. Most tools live directly in that package (one or two f
 worth their own subdirectory); `dev/` and `util/` are the exceptions since they hold several files
 each:
 
-- **`GeoNames2.kt`** — polls the [GeoNames](https://www.geonames.org/) weather API for
-  METAR-derived observations (temperature, dew point, humidity, clouds, pressure, wind) per weather
-  station, and stores them in MySQL (`larsi-weather2`). This is the live, currently-deployed data
-  source. If it can't reach the database at all, it pushes its own alert (see `Zeus.kt` below)
-  rather than failing silently.
-- **`AviationWeather.kt`** — the same METAR-derived observations from NOAA's
-  [Aviation Weather Center](https://aviationweather.gov/data/api/) data API, written to replace
-  GeoNames2: a few requests per run for all stations, only the routine hourly METARs, and a
-  catch-up that fills everything after each station's last reading, up to 30 days back, after a
+- **`AviationWeather.kt`** — the live harvester: METAR-derived observations per weather station
+  from NOAA's [Aviation Weather Center](https://aviationweather.gov/data/api/) data API, stored in
+  MySQL (`larsi-weather2`): a few requests per run for all stations, only the routine hourly
+  METARs, and a catch-up that fills everything after each station's last reading, up to 30 days back, after a
   missed run (`java -jar aviationweather.jar [--dry-run]`; its header comment is the reference).
   `fill --days 30` finds and fills holes before the last reading too (meant as a daily job).
   [`doc/awc-hourly-metars.md`](doc/awc-hourly-metars.md) is a guide for writing another client
@@ -47,7 +42,7 @@ each:
 
 Each stored quantity is identified by a numeric sensor ID:
 
-| Quantity | Measured (GeoNames2/Ghcnh) |
+| Quantity | Measured (AviationWeather/Ghcnh) |
 |---|---|
 | Temperature | 0 |
 | Dew Point | 1 |
@@ -72,11 +67,10 @@ forecast it) -- see the NDFD2 note above; currently unsupported, so these IDs ar
 mvn clean package
 ```
 
-This produces five runnable jars in `target/`, each bundling the full project plus dependencies:
+This produces four runnable jars in `target/`, each bundling the full project plus dependencies:
 
 | Jar | Runs |
 |---|---|
-| `target/geonames.jar` | `org.larsi.GeoNames2` |
 | `target/ndfd.jar` | `org.larsi.NDFD2` |
 | `target/zeus.jar` | `org.larsi.Zeus` |
 | `target/ghcnh.jar` | `org.larsi.Ghcnh` |
@@ -112,7 +106,7 @@ Every tool reads a `credentials.json` file from its working directory at startup
 mvn test
 ```
 
-Unit tests cover the pure-logic pieces of this codebase (METAR parsing, GeoNames2's and AWC's
+Unit tests cover the pure-logic pieces of this codebase (METAR parsing, AWC's
 responses, AWC's paging, GHCNh row parsing and runs, and database URL building). Code that talks to a real database, network,
 or file system isn't covered by automated tests.
 

@@ -1,6 +1,6 @@
 # Jenkins JDK auto-restart
 
-Keeps the `geonames` (and `zeus`) Jenkins jobs working across in-place OpenJDK upgrades.
+Keeps the `aviationweather` and `zeus` Jenkins jobs working across in-place OpenJDK upgrades.
 
 ## The problem
 

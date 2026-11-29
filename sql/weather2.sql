@@ -6,8 +6,8 @@
 --     from util/Icao.kt's registered station list; as of the 2026-08-24 rename below it's
 --     copied straight from the live table instead (see that section's own comment).
 --   - `location`: table definition copied verbatim (SHOW CREATE TABLE) from the live
---     larsi-weather schema, since GeoNames2/NDFD2/Ish2 all query it the same way GeoNames/NDFD
---     do. `coordinates` is a spatial POINT column (lng lat), same convention used by every
+--     larsi-weather schema, since the harvesters all query it the same way the old ones
+--     did. `coordinates` is a spatial POINT column (lng lat), same convention used by every
 --     larsi.org location table — enables SQL distance calculations via e.g.
 --     ST_Distance_Sphere(a.coordinates, b.coordinates) (returns meters), no manual Haversine
 --     SQL needed. Row data generated via org.larsi.dev.CreateDB.location() the same way as
@@ -16,8 +16,8 @@
 --     `log.prefix`'s enum, so the stored case doesn't affect querying).
 -- Run against the larsi-weather2 database (empty, created 2026-07-13 on the production server).
 --
--- WARNING (as of 2026-07-14): larsi-weather2.log now holds live production data — GeoNames2 has
--- been running against it since Jenkins was switched over from GeoNames. Since 2026-07-14, `log`
+-- WARNING (as of 2026-07-14): larsi-weather2.log holds live production data (AviationWeather
+-- since 2026-11-27, GeoNames2 before). Since 2026-07-14, `log`
 -- and `location`'s DROP TABLE IF EXISTS statements below are destructive if this file is ever
 -- re-run in full; extract only the section you actually need to (re-)run.
 --
