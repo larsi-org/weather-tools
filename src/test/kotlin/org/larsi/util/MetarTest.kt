@@ -79,4 +79,14 @@ class MetarTest
 		val v = Metar.parse("METAR KROC 110554Z 24005KT 10SM FEW070 04/03 A2996 RMK AO2 SLP149 T00390028 10122 20039 50001 $")
 		assertEquals(mapOf(0 to "3.9", 1 to "2.8", 2 to "93", 3 to "1014.9", 4 to "240", 5 to "2.6", 6 to "2"), v)
 	}
+
+	@Test
+	fun `hasTGroup finds the T group in the remarks only`() {
+		// KBLV 2025-01-05: the hourly METAR at :55 and an extra one at :57
+		assertEquals(true, Metar.hasTGroup("METAR KBLV 051355Z 06008KT 3/8SM SN FZFG VV009 M04/M05 A3014 RMK AO2A SLP215 P0003 T10361049 \$"))
+		assertEquals(false, Metar.hasTGroup("METAR KBLV 051357Z 06011KT 1/4SM +SN FZFG VV009 M04/M05 A3014 RMK AO2A CIG 009V011 SLP215 \$"))
+		assertEquals(true, Metar.hasTGroup("KROC 101053Z AUTO 28010KT 10SM CLR 11/// A2992 RMK AO2 T0106"))   // no dew point
+		assertEquals(false, Metar.hasTGroup("KROC 101053Z 28010KT 10SM CLR 11/02 A2992"))                    // no remarks
+		assertEquals(false, Metar.hasTGroup(""))
+	}
 }

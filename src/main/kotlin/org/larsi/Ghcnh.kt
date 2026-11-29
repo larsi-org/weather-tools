@@ -13,6 +13,7 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 import org.larsi.util.Icao
+import org.larsi.util.Metar
 import org.larsi.util.MeteredDataConnector
 import org.larsi.util.WeatherToolsConfig
 
@@ -64,8 +65,9 @@ object Ghcnh
 	const val MAX_STEP = 5400
 	private const val GAP_LISTED = 3 * 3600 // gaps this long or longer (2 hours without a METAR) are listed in the log
 
-	/** One METAR's values by channel, at its epoch (UTC seconds). */
-	data class Observation(val epoch: Int, val values: Map<Int, String>)
+	/** One METAR's values by channel, at its epoch (UTC seconds); `tGroup`: its raw text (the REM
+	 *  column) has the T group ([Metar.hasTGroup]). */
+	data class Observation(val epoch: Int, val values: Map<Int, String>, val tGroup: Boolean = false)
 
 	private val COLUMNS = linkedMapOf(
 		0 to "temperature",
@@ -114,7 +116,7 @@ object Ghcnh
 			.map { get(it) }.filter { it.isNotEmpty() }
 		cloudCode(layers)?.let { values[6] = it.toString() }
 
-		return if (values.isEmpty()) null else Observation(parseEpoch(get("DATE")), values)
+		return if (values.isEmpty()) null else Observation(parseEpoch(get("DATE")), values, Metar.hasTGroup(get("REM")))
 	}
 
 	/** Every METAR in a (gzipped) PSV file, in time order, one per epoch. */
@@ -136,14 +138,16 @@ object Ghcnh
 	 *  calm); AWC has only the :53 one. */
 	val OWN_MINUTE = mapOf("kcys" to 53)
 
-	/** One METAR per clock hour (UTC), the rule AviationWeather stores by: the hour's latest, or the
-	 *  one at `ownMinute` when the hour has it. NOAA's files keep every routine METAR: the 20-minute
-	 *  stations' :15, :35 and :55 (KLAM, KPNA, KOUN and others, some only at times), and extra
-	 *  reports before the routine one (:00, :45-:51 before a :53); in 2026 87,661 METARs more than
-	 *  station-hours, in 2025 128,607. Input sorted, output too. */
+	/** One METAR per clock hour (UTC), the rule AviationWeather stores by: the one at `ownMinute`
+	 *  when the hour has it, else the hour's latest with a T group, else the hour's latest. NOAA's
+	 *  files keep every routine METAR: the 20-minute stations' :15, :35 and :55 (KLAM, KPNA, KOUN and
+	 *  others, some only at times), extra reports before the routine one (:00, :45-:51 before a :53),
+	 *  and at some stations (mostly military: KBLV, KCVS, KLRF, KHMN) extra ones a few minutes after
+	 *  it without the T group, which would cost the hour its tenths (about 3,000 hours in 2025-2026);
+	 *  in 2026 87,661 METARs more than station-hours, in 2025 128,607. Input sorted, output too. */
 	fun hourly(observations: List<Observation>, ownMinute: Int? = null): List<Observation> =
 		observations.groupBy { it.epoch / 3600 }.values.map { h ->
-			ownMinute?.let { m -> h.lastOrNull { it.epoch / 60 % 60 == m } } ?: h.last()
+			ownMinute?.let { m -> h.lastOrNull { it.epoch / 60 % 60 == m } } ?: h.lastOrNull { it.tGroup } ?: h.last()
 		}.sortedBy { it.epoch }
 
 	/** Sorted epochs as runs of neighbors at most `maxStep` apart, each the range from its first

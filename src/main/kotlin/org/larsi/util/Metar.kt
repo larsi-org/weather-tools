@@ -19,6 +19,19 @@ object Metar
 	private val REMARK_TEMPERATURES = Regex("""^T([01])(\d{3})(?:([01])(\d{3}))?$""")
 	private val REMARK_SEA_LEVEL_PRESSURE = Regex("""^SLP(\d{3})$""")
 
+	private val T_GROUP = Regex("""\sT[01]\d{3}(?:[01]\d{3})?(?=\s|$)""")
+
+	/** Whether the remarks carry the T group (temperature and dew point in tenths). The regular
+	 *  hourly METAR does; an extra METAR a few minutes later in the same hour mostly does not (KBLV
+	 *  2025-01-05: 13:55 "... SLP215 P0003 T10361049", 13:57 "... CIG 009V011 SLP215"), so the hour
+	 *  keeps the latest one with a T group ([hasTGroup] in AviationWeather.hourly and Ghcnh.hourly).
+	 *  Stations that never send one keep the hour's latest. */
+	@JvmStatic
+	fun hasTGroup(metar: String): Boolean {
+		val rmk = metar.indexOf(" RMK ")
+		return rmk >= 0 && T_GROUP.containsMatchIn(metar.substring(rmk))
+	}
+
 	private fun tenths(value: Double): String = String.format(java.util.Locale.US, "%.1f", value).let { if (it == "-0.0") "0.0" else it }
 
 	/** Relative humidity (%) from temperature and dew point (C), Bolton's (1980) saturation

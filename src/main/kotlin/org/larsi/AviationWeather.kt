@@ -21,11 +21,11 @@ import org.larsi.util.Ntfy
  *   java -jar aviationweather.jar fill [--dry-run] <from> <to> [prefix ...]
  *
  * Jenkins runs it twice an hour. Each run reads every station's last stored reading and stores
- * the METARs after it, so a run missed (Jenkins or the network down) is made up by the next one,
+ * the METARs from the start of its hour on, so a run missed (Jenkins or the network down) is made up by the next one,
  * as far back as AWC keeps reports (30 days):
  * - Stations stored within RECENT_HOURS are asked for together, GROUP_SIZE per request, the last
  *   RECENT_HOURS + 1 hours: about 6 requests for all 304.
- * - A station further behind is asked for alone, everything after its last reading. AWC answers
+ * - A station further behind is asked for alone, everything from the hour of its last reading. AWC answers
  *   at most MAX_REPORTS, the newest ones, so a full answer is followed by a request for the time
  *   before its oldest report, until the station's last reading is reached (30 days are about 3
  *   requests). A station is written only once its whole missing stretch is fetched: when the run's
@@ -33,8 +33,10 @@ import org.larsi.util.Ntfy
  *   Least behind first, so one long outage does not hold up the rest; a station AWC has nothing
  *   for (HTTP 204) costs one request.
  * Only METARs (`metarType` METAR, the routine hourly report, usually :54) are stored, the series
- * GHCNh loads as FM15; SPECIs are left out. A METAR at or before the station's last reading is not
- * written (gaps further back are Ghcnh's to fill), and every insert is INSERT IGNORE, so a rerun
+ * GHCNh loads as FM15; SPECIs are left out. One per station and clock hour ([hourly]: the latest
+ * with a T group, else the latest), the hour's pick so far as soon as AWC has it; a better pick
+ * later in the same hour replaces it ([toStore]). Hours before the station's last reading are not
+ * written (gaps further back are fill's or Ghcnh's), and every insert is INSERT IGNORE, so a rerun
  * never doubles a reading. One INSERT per station and METAR (insertLogRowsSQL2), and
  * `location.last_epoch` set to the station's newest, as GeoNames2 does.
  *
@@ -44,8 +46,9 @@ import org.larsi.util.Ntfy
  *
  * fill: puts AWC's METARs from <from> to <to> (UTC, yyyy-MM-dd or yyyy-MM-ddTHH:mm, within the last
  * 30 days) into hours the DB has nothing for, for a hole another source left (NOAA's 2026-11-09 to
- * 11-12 outage): a METAR is written only when the station has no reading (channels 0-6) within
- * FILL_CLEARANCE of it, so what GHCNh or a harvester stored always stays. `location.last_epoch`
+ * 11-12 outage): the hour's pick ([hourly], hours that are over) is written only when the station
+ * has no reading (channels 0-6) in that clock hour, so what GHCNh or a harvester stored always
+ * stays. `location.last_epoch`
  * (what the site's station health reads) moves up to the newest METAR filled, never back. All
  * stations, or the prefixes given.
  *
@@ -62,7 +65,6 @@ object AviationWeather
 	const val MAX_REQUESTS = 90       // per run
 	private const val PAUSE_MS = 1000L
 	private const val CHANNELS = "0,1,2,3,4,5,6"
-	const val FILL_CLEARANCE = 1800   // fill: no METAR within this many seconds of a stored reading
 
 	/** One report as AWC sends it: station, observation time (UTC seconds), METAR or SPECI, raw text. */
 	data class Report(val icao: String, val epoch: Int, val type: String, val raw: String)
@@ -96,30 +98,44 @@ object AviationWeather
 		reports.filter { it.icao == icao && it.type == "METAR" && it.epoch > after }
 			.distinctBy { it.epoch }.sortedBy { it.epoch }
 
-	/** One METAR per clock hour (UTC), the hour's latest, and only for hours over by `until` (null:
-	 *  every hour). Most stations send one routine METAR an hour (:51-:59); some automated ones (KLAM,
-	 *  KPNA, KANE at night) send one every 20 minutes, :15, :35 and :55, and the :55 one is the hourly
-	 *  report (the one with the 3-hour pressure tendency). Input oldest first, output too. */
+	/** One METAR per clock hour (UTC): the hour's latest with a T group ([Metar.hasTGroup]), else
+	 *  the hour's latest, and only for hours over by `until` (null: every hour). Most stations send
+	 *  one routine METAR an hour (:51-:59); some automated ones (KLAM, KPNA, KANE at night) send one
+	 *  every 20 minutes, :15, :35 and :55, and the :55 one is the hourly report (the one with the
+	 *  3-hour pressure tendency); some (mostly military: KBLV, KCVS, KLRF) send extra METARs a few
+	 *  minutes after the hourly one, without the T group. The same rule as Ghcnh.hourly. Input
+	 *  oldest first, output too. */
 	@JvmStatic
 	fun hourly(metars: List<Report>, until: Int? = null): List<Report> =
 		metars.groupBy { it.epoch / 3600 }.filterKeys { until == null || (it + 1) * 3600 <= until }.values
-			.map { h -> h.maxBy { it.epoch } }.sortedBy { it.epoch }
+			.map { h -> h.filter { Metar.hasTGroup(it.raw) }.maxByOrNull { it.epoch } ?: h.maxBy { it.epoch } }
+			.sortedBy { it.epoch }
 
-	/** The normal run stores an hour's latest METAR as soon as AWC has it, so a later METAR of the
-	 *  same hour (KLAM's :35 or :55 after its :15, or a :55 that reached AWC late) can come after
-	 *  the station's last reading `last`. It replaces the readings stored earlier in that hour: the
-	 *  stretch to delete, or null when `first` (the oldest METAR to store) starts a new hour. */
+	/** The start of the clock hour (UTC) of `epoch`. */
+	fun hourStart(epoch: Int): Int = epoch / 3600 * 3600
+
+	/** The normal run fetches from the start of the hour of the station's last reading `last`, so
+	 *  `picked` (the hourly picks, oldest first) can begin with that hour, whose reading is already
+	 *  stored before the hour is over (KLAM's :15 before its :35 and :55). When the pick for that
+	 *  hour is the stored reading, it is left out; when it is another METAR (a later one, or the
+	 *  hourly one when an extra METAR without the T group was stored), it replaces the hour's
+	 *  readings. The METARs to store, and the hour to delete first (null: none). */
 	@JvmStatic
-	fun replaced(last: Int, first: Int): IntRange? =
-		if (last > 0 && last < first && last / 3600 == first / 3600) (first / 3600 * 3600) until first else null
+	fun toStore(picked: List<Report>, last: Int): Pair<List<Report>, IntRange?> {
+		val first = picked.firstOrNull() ?: return picked to null
+		if (last <= 0 || first.epoch / 3600 != last / 3600) return picked to null
+		if (first.epoch == last) return picked.drop(1) to null
+		return picked to (hourStart(last) until hourStart(last) + 3600)
+	}
 
 	private fun hoursBetween(from: Int, to: Int): Int = minOf(MAX_HOURS, (to - from + 3599) / 3600 + 1)
 
-	/** Every report of one station after `last` up to `now`, paging back past AWC's cap: null when
-	 *  the budget ran out before the whole stretch was fetched (nothing of it is to be written). */
+	/** Every report of one station from the start of the hour of `last` up to `now`, paging back past
+	 *  AWC's cap: null when the budget ran out before the whole stretch was fetched (nothing of it is
+	 *  to be written). */
 	@JvmStatic
 	fun since(icao: String, last: Int, now: Int, budget: Budget, fetcher: Fetcher): List<Report>? =
-		between(icao, maxOf(last, now - MAX_HOURS * 3600), null, now, budget, fetcher)
+		between(icao, maxOf(hourStart(last), now - MAX_HOURS * 3600), null, now, budget, fetcher)
 
 	/** Every report of one station from `from` to `to` (null: now), paging back past AWC's cap;
 	 *  null when the budget ran out first. */
@@ -139,14 +155,11 @@ object AviationWeather
 		}
 	}
 
-	/** The METARs of `metars` with no epoch of `stored` within FILL_CLEARANCE of them. */
+	/** The METARs of `metars` in clock hours (UTC) with no epoch of `stored`. */
 	@JvmStatic
 	fun uncovered(metars: List<Report>, stored: List<Int>): List<Report> {
-		val sorted = stored.sorted()
-		return metars.filter { m ->
-			val i = sorted.binarySearch(m.epoch - FILL_CLEARANCE).let { if (it < 0) -it - 1 else it }
-			i >= sorted.size || sorted[i] > m.epoch + FILL_CLEARANCE
-		}
+		val hours = stored.map { it / 3600 }.toSet()
+		return metars.filter { it.epoch / 3600 !in hours }
 	}
 
 	/** The reports of a group of stations for the last `hours`, split in halves while an answer is
@@ -215,15 +228,20 @@ object AviationWeather
 				val last = prefixes.associateWith { md.getMaxDateTimeLog2(it, CHANNELS) }
 				val number = prefixes.withIndex().associate { (i, p) -> p to "${String.format("%4s", i + 1)} / ${String.format("%4s", prefixes.size)} - ${p.uppercase()}:" }
 
-				fun store(prefix: String, metars: List<Report>, note: String) {
+				/** The hourly picks of the station's METARs from the start of its last stored hour. */
+				fun picks(reports: List<Report>, prefix: String): List<Report> =
+					hourly(newMetars(reports, prefix.uppercase(), hourStart(last.getValue(prefix)) - 1))
+
+				fun store(prefix: String, picked: List<Report>, note: String) {
 					val header = number.getValue(prefix)
+					val (metars, hour) = toStore(picked, last.getValue(prefix))
 					val rows = metars.map { it.epoch to Metar.parse(it.raw) }.filter { it.second.isNotEmpty() }
 					if (rows.isEmpty()) {
 						println("$header up to date$note")
 						return
 					}
 					val span = "${utc(rows.first().first)}" + (if (rows.size > 1) " to ${utc(rows.last().first)}" else "") + " UTC"
-					val gone = replaced(last.getValue(prefix), rows.first().first)
+					val gone = hour?.takeIf { rows.first().first in it }
 					val replacing = gone?.let { ", replacing the reading of ${utc(last.getValue(prefix))} UTC" } ?: ""
 					if (dryRun) {
 						println("$header would add ${rows.size} METAR${if (rows.size > 1) "s" else ""} ($span)$replacing$note")
@@ -243,7 +261,7 @@ object AviationWeather
 					val before = budget.left
 					try {
 						val reports = group(chunk.map { it.uppercase() }, RECENT_HOURS + 1, budget, fetcher)
-						for (prefix in chunk) store(prefix, hourly(newMetars(reports, prefix.uppercase(), last.getValue(prefix))), "")
+						for (prefix in chunk) store(prefix, picks(reports, prefix), "")
 					} catch (e: Exception) {
 						failed++
 						firstError = firstError ?: e.message
@@ -260,9 +278,9 @@ object AviationWeather
 					val before = budget.left
 					try {
 						val reports = since(prefix.uppercase(), last.getValue(prefix), now, budget, fetcher)
-						val metars = reports?.let { hourly(newMetars(it, prefix.uppercase(), last.getValue(prefix))) }
+						val metars = reports?.let { picks(it, prefix) }
 						if (metars == null) println("$header behind, $since: left for the next run (request budget used up)")
-						else if (metars.isEmpty()) println("$header behind, $since: AWC has no newer METAR")
+						else if (toStore(metars, last.getValue(prefix)).first.isEmpty()) println("$header behind, $since: AWC has no newer METAR")
 						else store(prefix, metars, ", behind $since, ${before - budget.left} request${if (before - budget.left > 1) "s" else ""}")
 					} catch (e: Exception) {
 						failed++
@@ -319,11 +337,11 @@ object AviationWeather
 					val metars = hourly(newMetars(between(prefix.uppercase(), from, to, now, budget, fetcher)!!, prefix.uppercase(), from - 1)
 						.filter { it.epoch <= to }, minOf(to, now))
 					val stored = md.queryList("SELECT DISTINCT epoch FROM log WHERE prefix='$prefix' AND channel IN ($CHANNELS) " +
-						"AND epoch BETWEEN ${from - FILL_CLEARANCE} AND ${to + FILL_CLEARANCE}") { it.getInt(1) }
+						"AND epoch BETWEEN ${hourStart(from)} AND ${hourStart(to) + 3599}") { it.getInt(1) }
 					val rows = uncovered(metars, stored).map { it.epoch to Metar.parse(it.raw) }.filter { it.second.isNotEmpty() }
 					skipped += metars.size - rows.size
 					if (rows.isEmpty()) {
-						println("$header nothing to fill (${metars.size} METARs at AWC, all near a stored reading)")
+						println("$header nothing to fill (${metars.size} METARs at AWC, all in hours already stored)")
 						continue
 					}
 					val holes = Ghcnh.runs(rows.map { it.first }).joinToString(", ") {
@@ -342,7 +360,7 @@ object AviationWeather
 				}
 			}
 		}
-		println("${if (dryRun) "would fill" else "filled"} $added METARs, $skipped left out next to a stored reading, ${Int.MAX_VALUE - budget.left} requests")
+		println("${if (dryRun) "would fill" else "filled"} $added METARs, $skipped left out in hours already stored, ${Int.MAX_VALUE - budget.left} requests")
 	}
 
 	@JvmStatic

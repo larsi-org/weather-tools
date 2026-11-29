@@ -21,7 +21,7 @@ class GhcnhTest
 		"wind_direction", "wind_direction_Quality_Code", "wind_direction_Report_Type",
 		"wind_speed", "wind_speed_Quality_Code", "wind_speed_Report_Type",
 		"sky_cover_summation_1", "sky_cover_summation_1_Report_Type",
-		"sky_cover_summation_2", "sky_cover_summation_2_Report_Type")
+		"sky_cover_summation_2", "sky_cover_summation_2_Report_Type", "REM")
 	private val col = header.withIndex().associate { (i, name) -> name to i }
 
 	private fun row(vararg pairs: Pair<String, String>): List<String> {
@@ -126,5 +126,19 @@ class GhcnhTest
 		assertEquals(listOf(o(55), o(53, 1)), Ghcnh.hourly(twenty))
 		val kcys = listOf(o(53), o(55), o(55, 1))                       // second instrument at :55
 		assertEquals(listOf(o(53), o(55, 1)), Ghcnh.hourly(kcys, 53))   // :53 when the hour has it
+	}
+
+	@Test
+	fun `hourly prefers the hour's latest METAR with a T group`() {
+		val h = 1_800_000_000 / 3600 * 3600
+		fun o(min: Int, t: Boolean, hour: Int = 0) = Ghcnh.Observation(h + hour * 3600 + min * 60, emptyMap(), t)
+		val kblv = listOf(o(55, true), o(57, false), o(15, false, 1), o(35, false, 1), o(55, false, 1))
+		assertEquals(listOf(o(55, true), o(55, false, 1)), Ghcnh.hourly(kblv))   // no T group in the hour: the latest
+	}
+
+	@Test
+	fun `parseRow notes the T group of the raw METAR`() {
+		assertEquals(true, Ghcnh.parseRow(metar("REM" to "MET164 METAR KBLV 051355Z 06008KT M04/M05 A3014 RMK AO2A SLP215 T10361049 \$"), col)!!.tGroup)
+		assertEquals(false, Ghcnh.parseRow(metar("REM" to "MET126 METAR KBLV 051357Z 06011KT M04/M05 A3014 RMK AO2A SLP215 \$"), col)!!.tGroup)
 	}
 }

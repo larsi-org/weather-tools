@@ -111,10 +111,11 @@ class AviationWeatherTest
 	}
 
 	@Test
-	fun `uncovered leaves out METARs within 30 minutes of a stored reading`() {
-		val m = listOf(10_000, 20_000, 30_000, 40_000).map { Report("KROC", it, "METAR", "") }
-		val stored = listOf(20_000 + 1800, 30_000 - 1801, 50_000)   // 20,000 covered at the edge, 30,000 not
-		assertEquals(listOf(10_000, 30_000, 40_000), AviationWeather.uncovered(m, stored).map { it.epoch })
+	fun `uncovered leaves out METARs in hours that have a stored reading`() {
+		val h = 1_800_000_000 / 3600 * 3600
+		val m = listOf(0, 1, 2, 3).map { Report("KROC", h + it * 3600 + 54 * 60, "METAR", "") }
+		val stored = listOf(h + 3600, h + 3 * 3600 + 59 * 60)   // GHCNh's hh:00 in hour 1, a :59 in hour 3
+		assertEquals(listOf(h + 54 * 60, h + 2 * 3600 + 54 * 60), AviationWeather.uncovered(m, stored).map { it.epoch })
 		assertEquals(4, AviationWeather.uncovered(m, emptyList()).size)
 	}
 
@@ -135,13 +136,34 @@ class AviationWeatherTest
 	}
 
 	@Test
-	fun `a later METAR of the hour replaces the readings stored earlier in it`() {
+	fun `hourly prefers the hour's latest METAR with a T group`() {
 		val h = 1_800_000_000 / 3600 * 3600
-		assertEquals((h until h + 55 * 60), AviationWeather.replaced(h + 15 * 60, h + 55 * 60))   // :55 after :15
-		assertNull(AviationWeather.replaced(h - 5 * 60, h + 55 * 60))                             // the hour before
-		assertNull(AviationWeather.replaced(0, h + 55 * 60))                                      // nothing stored
-		val m = listOf(15, 35).map { Report("KLAM", h + it * 60, "METAR", "") }
-		assertEquals(listOf(h + 35 * 60), AviationWeather.hourly(m).map { it.epoch })            // an hour not over: its latest so far
+		val m = listOf(
+			Report("KBLV", h + 55 * 60, "METAR", "METAR KBLV 051355Z 06008KT M04/M05 A3014 RMK AO2A SLP215 P0003 T10361049"),
+			Report("KBLV", h + 57 * 60, "METAR", "METAR KBLV 051357Z 06011KT M04/M05 A3014 RMK AO2A SLP215"),   // extra, no T group
+			Report("KANE", h + 3600 + 15 * 60, "METAR", "METAR KANE 051415Z AUTO 00000KT M04/M05 A3014 RMK AO2"),
+			Report("KANE", h + 3600 + 35 * 60, "METAR", "METAR KANE 051435Z AUTO 00000KT M04/M05 A3014 RMK AO2"))   // none has one
+		assertEquals(listOf(h + 55 * 60, h + 3600 + 35 * 60), AviationWeather.hourly(m).map { it.epoch })
+	}
+
+	@Test
+	fun `toStore leaves out the stored pick and replaces the hour for another`() {
+		val h = 1_800_000_000 / 3600 * 3600
+		fun r(min: Int, hour: Int = 0) = Report("KLAM", h + hour * 3600 + min * 60, "METAR", "")
+		assertEquals(listOf(r(55, 1)) to null, AviationWeather.toStore(listOf(r(55), r(55, 1)), h + 55 * 60))   // :55 already stored
+		assertEquals(listOf(r(35)) to (h until h + 3600), AviationWeather.toStore(listOf(r(35)), h + 15 * 60))   // :35 after :15
+		assertEquals(listOf(r(55)) to (h until h + 3600), AviationWeather.toStore(listOf(r(55)), h + 57 * 60))   // the hourly one, an extra was stored
+		assertEquals(listOf(r(55, 1)) to null, AviationWeather.toStore(listOf(r(55, 1)), h + 55 * 60))         // a new hour
+		assertEquals(listOf(r(55)) to null, AviationWeather.toStore(listOf(r(55)), 0))                          // nothing stored
+		assertEquals(emptyList<Report>() to null, AviationWeather.toStore(emptyList(), h))
+	}
+
+	@Test
+	fun `since fetches from the start of the last stored hour`() {
+		val awc = FakeAwc(station("KROC", 720), now)
+		val last = now - 9 * 3600 - 360 + 180                    // a :57 reading, after the hour's :54 METAR
+		val r = AviationWeather.since("KROC", last, now, AviationWeather.Budget(10), awc)!!
+		assertEquals(true, r.any { it.epoch < last && it.epoch >= last / 3600 * 3600 })   // the hour's earlier reports too
 	}
 
 	@Test
