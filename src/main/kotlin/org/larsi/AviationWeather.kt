@@ -14,13 +14,16 @@ import org.larsi.util.Ntfy
 
 /**
  * Live hourly METARs from NOAA's Aviation Weather Center data API, for every station in
- * `location`, into `log`: one METAR per station and clock hour (UTC), channels 0-6 read from the
- * raw METAR by [Metar.parse]. The same series Ghcnh loads from NOAA's quality-checked GHCNh archive,
- * which lags a few days; this fills the time since and keeps it current.
+ * `location`, into `weather_log`: one METAR per station and clock hour (UTC), channels 0-10 read
+ * from the raw METAR by [Metar.parse]. The same series Ghcnh loads from NOAA's GHCNh archive, which
+ * lags a few days; this fills the time since and keeps it current.
  *
- *   java -jar aviationweather.jar [--dry-run]
- *   java -jar aviationweather.jar fill [--dry-run] <from> <to> [prefix ...]
- *   java -jar aviationweather.jar fill [--dry-run] --days <n> [prefix ...]
+ *   java -jar aviationweather.jar [--dry-run] [--table <name>]
+ *   java -jar aviationweather.jar fill [--dry-run] [--table <name>] <from> <to> [prefix ...]
+ *   java -jar aviationweather.jar fill [--dry-run] [--table <name>] --days <n> [prefix ...]
+ *
+ * --table writes and reads another table of the same layout instead of `weather_log`
+ * (MeteredDataConnector.tableOption).
  *
  * The normal run (Jenkins, at :15 and :45) catches each station up from its last stored reading,
  * so a missed run (Jenkins or the network down) is made up by the next one, as far back as AWC
@@ -234,7 +237,7 @@ object AviationWeather
 	}
 
 	@JvmStatic
-	fun check(dryRun: Boolean, fetcher: Fetcher = Http) {
+	fun check(dryRun: Boolean, fetcher: Fetcher = Http, table: String = MeteredDataConnector.WEATHER_LOG) {
 		val now = (System.currentTimeMillis() / 1000).toInt()
 		val budget = Budget()
 		var requests = 0
@@ -242,7 +245,7 @@ object AviationWeather
 		var firstError: String? = null
 
 		try {
-			MeteredDataConnector("larsi-weather2").use { md ->
+			MeteredDataConnector("larsi-weather2", table).use { md ->
 				val prefixes = md.queryList("SELECT prefix FROM location;") { it.getString(1) }
 				val last = prefixes.associateWith { md.getMaxDateTimeLog2(it, CHANNELS) }
 				val number = prefixes.withIndex().associate { (i, p) -> p to "${String.format("%4s", i + 1)} / ${String.format("%4s", prefixes.size)} - ${p.uppercase()}:" }
@@ -267,8 +270,8 @@ object AviationWeather
 						return
 					}
 					md.clearBatch()
-					if (gone != null) md.addBatch("DELETE FROM log WHERE prefix='$prefix' AND channel IN ($CHANNELS) AND epoch BETWEEN ${gone.first} AND ${gone.last}")
-					for ((epoch, values) in rows) md.addBatch(MeteredDataConnector.insertLogRowsSQL2(prefix, epoch, values))
+					if (gone != null) md.addBatch("DELETE FROM $table WHERE prefix='$prefix' AND channel IN ($CHANNELS) AND epoch BETWEEN ${gone.first} AND ${gone.last}")
+					for ((epoch, values) in rows) md.addBatch(MeteredDataConnector.insertLogRowsSQL2(table, prefix, epoch, values))
 					md.executeBatch()
 					md.executeUpdate(md.updateLastEpochSQL2(prefix, rows.last().first))
 					println("$header added ${rows.size} METAR${if (rows.size > 1) "s" else ""} ($span)$replacing$note")
@@ -338,13 +341,13 @@ object AviationWeather
 		"UPDATE location SET last_epoch=GREATEST(COALESCE(last_epoch, 0), $epoch) WHERE prefix='$prefix'"
 
 	@JvmStatic
-	fun fill(from: Int, to: Int, only: List<String>, dryRun: Boolean, fetcher: Fetcher = Http) {
+	fun fill(from: Int, to: Int, only: List<String>, dryRun: Boolean, fetcher: Fetcher = Http, table: String = MeteredDataConnector.WEATHER_LOG) {
 		val now = (System.currentTimeMillis() / 1000).toInt()
 		require(from < to) { "fill: <from> must be before <to>" }
 		require(from > now - MAX_HOURS * 3600) { "fill: AWC keeps 30 days, ${utc(from)} is older" }
 		val budget = Budget(Int.MAX_VALUE)
 		var added = 0; var skipped = 0
-		MeteredDataConnector("larsi-weather2").use { md ->
+		MeteredDataConnector("larsi-weather2", table).use { md ->
 			val all = md.queryList("SELECT prefix FROM location;") { it.getString(1) }
 			val unknown = only.map { it.lowercase() } - all.toSet()
 			require(unknown.isEmpty()) { "unknown station(s): $unknown" }
@@ -355,7 +358,7 @@ object AviationWeather
 				try {
 					val metars = hourly(newMetars(between(prefix.uppercase(), from, to, now, budget, fetcher)!!, prefix.uppercase(), from - 1)
 						.filter { it.epoch <= to }, minOf(to, now))
-					val stored = md.queryList("SELECT DISTINCT epoch FROM log WHERE prefix='$prefix' AND channel IN ($CHANNELS) " +
+					val stored = md.queryList("SELECT DISTINCT epoch FROM $table WHERE prefix='$prefix' AND channel IN ($CHANNELS) " +
 						"AND epoch BETWEEN ${hourStart(from)} AND ${hourStart(to) + 3599}") { it.getInt(1) }
 					val rows = uncovered(metars, stored).map { it.epoch to Metar.parse(it.raw) }.filter { it.second.isNotEmpty() }
 					skipped += metars.size - rows.size
@@ -368,7 +371,7 @@ object AviationWeather
 					val span = "$holes UTC"
 					if (!dryRun) {
 						md.clearBatch()
-						for ((epoch, values) in rows) md.addBatch(MeteredDataConnector.insertLogRowsSQL2(prefix, epoch, values))
+						for ((epoch, values) in rows) md.addBatch(MeteredDataConnector.insertLogRowsSQL2(table, prefix, epoch, values))
 						md.addBatch(raiseLastEpochSQL(prefix, rows.last().first))
 						md.executeBatch()
 					}
@@ -385,19 +388,20 @@ object AviationWeather
 	@JvmStatic
 	fun main(args: Array<String>) {
 		val dryRun = "--dry-run" in args
-		val rest = args.filter { !it.startsWith("--") }
 		try {
+			val (table, others) = MeteredDataConnector.tableOption(args.toList())
+			val rest = others.filter { !it.startsWith("--") }
 			if (rest.firstOrNull() == "fill" && "--days" in args) {
 				val days = args.getOrNull(args.indexOf("--days") + 1)?.toIntOrNull()
 				require(days != null && days in 1..MAX_HOURS / 24) { "fill --days takes 1 to ${MAX_HOURS / 24}" }
 				val now = (System.currentTimeMillis() / 1000).toInt()
-				fill(daysBack(days, now), now, rest.drop(1) - days.toString(), dryRun)
+				fill(daysBack(days, now), now, rest.drop(1) - days.toString(), dryRun, table = table)
 			} else if (rest.firstOrNull() == "fill") {
-				if (rest.size < 3) { System.err.println("usage: aviationweather.jar fill [--dry-run] <from> <to> [prefix ...]\n" +
-					"       aviationweather.jar fill [--dry-run] --days <n> [prefix ...]"); return }
-				fill(parseTime(rest[1]), parseTime(rest[2]), rest.drop(3), dryRun)
+				if (rest.size < 3) { System.err.println("usage: aviationweather.jar fill [--dry-run] [--table <name>] <from> <to> [prefix ...]\n" +
+					"       aviationweather.jar fill [--dry-run] [--table <name>] --days <n> [prefix ...]"); return }
+				fill(parseTime(rest[1]), parseTime(rest[2]), rest.drop(3), dryRun, table = table)
 			} else {
-				check(dryRun)
+				check(dryRun, table = table)
 			}
 		} catch (e: IllegalArgumentException) {
 			System.err.println(e.message)

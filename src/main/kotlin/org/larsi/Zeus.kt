@@ -162,11 +162,11 @@ object Zeus
 			// No per-station `sensor` table here (weather2's `sensor` is 14 rows of shared
 			// display metadata, not per-instance data) and no `user` table (no per-station
 			// ownership), so there's no per-sensor stats table to roll up from either -- this
-			// queries `log` directly just to compute the alerting delta below. location.last_epoch
+			// queries the readings table (`weather_log`) directly just to compute the alerting delta below. location.last_epoch
 			// itself is ingest-owned by AviationWeather, not Zeus, so it's never written back here.
 			val statsSQL = """
 				SELECT `prefix`, MAX(`epoch`) AS `last_epoch`
-				FROM log
+				FROM ${md.logTable}
 				GROUP BY `prefix`
 			""".trimIndent()
 			val stats = md.queryList(statsSQL) {

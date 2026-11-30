@@ -27,15 +27,34 @@ class MeteredDataConnector : Closeable
 
 		val DATA_BASE_TYPE = DataBaseType.MySQL
 
-		/** All of one station's values for one observation as a single multi-row INSERT. `log` is
-		 *  MyISAM (no transactions), but a reader sees one statement's rows all together or not at
-		 *  all, so a reader never gets part of an observation: the unit a client can rely on is one
-		 *  station at one epoch. Named columns, so an added column cannot break it. IGNORE: a value
-		 *  whose (prefix, channel, epoch) is already logged is skipped, not added twice (the unique
-		 *  key on `log`), so a rerun never duplicates a reading. */
+		/** larsi-weather2's table of readings, named like larsi-sensors' `{prefix}_log` tables. It
+		 *  replaces `log` (doc/channels-plan.md: loaded next to it, then the site and the writers
+		 *  switch over, and `log` is dropped). */
+		const val WEATHER_LOG = "weather_log"
+
+		private val TABLE_NAME = Regex("""^[a-z][a-z0-9_]*$""")
+
+		/** `--table <name>` taken out of a command line: the table to write and read instead of
+		 *  [WEATHER_LOG], and the other arguments. Only a lowercase name ([a-z0-9_]) is accepted,
+		 *  since it goes into SQL as is. */
 		@JvmStatic
-		fun insertLogRowsSQL2(prefix: String, epoch: Int, values: Map<Int, Any?>): String =
-			"INSERT IGNORE INTO log (epoch, prefix, channel, value) VALUES " +
+		fun tableOption(args: List<String>): Pair<String, List<String>> {
+			val i = args.indexOf("--table")
+			if (i < 0) return WEATHER_LOG to args
+			val name = args.getOrNull(i + 1)
+			require(name != null && TABLE_NAME.matches(name)) { "--table takes a lowercase table name" }
+			return name to args.filterIndexed { j, _ -> j != i && j != i + 1 }
+		}
+
+		/** All of one station's values for one observation as a single multi-row INSERT into
+		 *  `table`. The table is MyISAM (no transactions), but a reader sees one statement's rows
+		 *  all together or not at all, so a reader never gets part of an observation: the unit a
+		 *  client can rely on is one station at one epoch. Named columns, so an added column cannot
+		 *  break it. IGNORE: a value whose (prefix, channel, epoch) is already logged is skipped,
+		 *  not added twice (the table's unique key), so a rerun never duplicates a reading. */
+		@JvmStatic
+		fun insertLogRowsSQL2(table: String, prefix: String, epoch: Int, values: Map<Int, Any?>): String =
+			"INSERT IGNORE INTO $table (epoch, prefix, channel, value) VALUES " +
 				values.entries.joinToString(", ") { (sensorID, value) -> "($epoch, '$prefix', $sensorID, $value)" }
 	}
 
@@ -43,7 +62,12 @@ class MeteredDataConnector : Closeable
 
 	private var sqlStatement: Statement? = null
 
-	constructor(db: String) {
+	/** The weather readings table the log methods below use ([WEATHER_LOG] unless a tool's
+	 *  `--table` names another). */
+	val logTable: String
+
+	constructor(db: String, logTable: String = WEATHER_LOG) {
+		this.logTable = logTable
 		connect(db)
 	}
 
@@ -110,13 +134,13 @@ class MeteredDataConnector : Closeable
 	}
 
 	fun insertLogSQL2(stationId: String, dateTime: Int, sensorID: Int, value: Any?): String =
-		"INSERT IGNORE INTO log VALUES ($dateTime, '$stationId', $sensorID, $value)"
+		"INSERT IGNORE INTO $logTable VALUES ($dateTime, '$stationId', $sensorID, $value)"
 
 	fun emptyLogSQL2(prefix: String, sensorID: Int): String =
-		"DELETE FROM log WHERE prefix='$prefix' AND channel=$sensorID"
+		"DELETE FROM $logTable WHERE prefix='$prefix' AND channel=$sensorID"
 
 	fun cleanLogSQL2(prefix: String, sensorIDs: String, timeMin: Int, timeMax: Int): String =
-		"DELETE FROM log WHERE prefix='$prefix' AND channel IN ($sensorIDs) AND epoch >= $timeMin AND epoch <= $timeMax"
+		"DELETE FROM $logTable WHERE prefix='$prefix' AND channel IN ($sensorIDs) AND epoch >= $timeMin AND epoch <= $timeMax"
 
 	fun updateLastEpochSQL2(prefix: String, epoch: Int): String =
 		"UPDATE location SET last_epoch=$epoch WHERE prefix='$prefix'"
@@ -126,11 +150,11 @@ class MeteredDataConnector : Closeable
 
 	@Throws(SQLException::class)
 	fun getMaxDateTimeLog2(prefix: String, sensorID: Int): Int =
-		queryList("SELECT MAX(epoch) FROM log WHERE prefix='$prefix' AND channel=$sensorID") { it.getInt(1) }.first()
+		queryList("SELECT MAX(epoch) FROM $logTable WHERE prefix='$prefix' AND channel=$sensorID") { it.getInt(1) }.first()
 
 	@Throws(SQLException::class)
 	fun getMaxDateTimeLog2(prefix: String, sensorIDs: String): Int =
-		queryList("SELECT MAX(epoch) FROM log WHERE prefix='$prefix' AND channel IN ($sensorIDs)") { it.getInt(1) }.first()
+		queryList("SELECT MAX(epoch) FROM $logTable WHERE prefix='$prefix' AND channel IN ($sensorIDs)") { it.getInt(1) }.first()
 
 	@Throws(SQLException::class)
 	fun <T> queryList(statement: String, mapper: (ResultSet) -> T): List<T> {

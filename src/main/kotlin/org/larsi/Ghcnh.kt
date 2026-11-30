@@ -23,7 +23,7 @@ import org.larsi.util.WeatherToolsConfig
  * AviationWeather stores live and fills from AWC.
  *
  *   java -jar ghcnh.jar download <year | from-to> [prefix ...]
- *   java -jar ghcnh.jar load [--dry-run] [<year | from-to>] [prefix ...]
+ *   java -jar ghcnh.jar load [--dry-run] [--table <name>] [<year | from-to>] [prefix ...]
  *
  * download: for each year and station (all of Icao, or the prefixes given) fetches
  * https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/<year>/psv/GHCNh_<id>_<year>.psv
@@ -32,8 +32,8 @@ import org.larsi.util.WeatherToolsConfig
  * skipped; the failures are listed at the end, and running the same command again fetches only
  * what is missing. No database access, so no credentials.json needed.
  *
- * load: replaces each station's rows in `log` with its file's METARs, from the files on disk (run
- * download first), only where the file has METARs. All of the file's METARs, sorted, are split into
+ * load: replaces each station's rows in `weather_log` (or the `--table` given) with its file's
+ * METARs, from the files on disk (run download first), only where the file has METARs. All of the file's METARs, sorted, are split into
  * runs wherever two neighbors are more than MAX_STEP apart (`runs`); for each run channels 0-10 from
  * its first METAR to its last are deleted, then one METAR per hour (`hourly`) is inserted. A gap in
  * the file (NOAA's 2026-11-09 to 11-12 outage, anything after the file's last METAR, which is a few
@@ -248,9 +248,9 @@ object Ghcnh
 		if (failed.isNotEmpty()) println("failed (run the same command again to retry): ${failed.joinToString(", ")}")
 	}
 
-	fun load(years: IntRange, stations: List<Icao>, dryRun: Boolean) {
+	fun load(years: IntRange, stations: List<Icao>, dryRun: Boolean, table: String = MeteredDataConnector.WEATHER_LOG) {
 		for (year in years) {
-			println(">>> $year${if (dryRun) " (dry run)" else ""} <<<")
+			println(">>> $year into $table${if (dryRun) " (dry run)" else ""} <<<")
 			for ((i, entry) in stations.withIndex()) {
 				val prefix = entry.name.lowercase()
 				val file = file(year, entry)
@@ -278,16 +278,16 @@ object Ghcnh
 					"${gaps.size} gaps kept)" + listed.joinToString("") { (from, to) ->
 						"\n    no METAR between ${utc(from)} and ${utc(to)} (${(to - from + 1800) / 3600 - 1} hours)" }
 
-				MeteredDataConnector("larsi-weather2").use { md ->
-					val existing = md.queryList("SELECT COUNT(*) FROM log WHERE $where") { it.getInt(1) }.first()
+				MeteredDataConnector("larsi-weather2", table).use { md ->
+					val existing = md.queryList("SELECT COUNT(*) FROM $table WHERE $where") { it.getInt(1) }.first()
 					if (dryRun) {
 						println("$tag: would replace $existing rows with $values (${observations.size} METARs, $span")
 						return@use
 					}
 					md.clearBatch()
-					md.addBatch("DELETE FROM log WHERE $where")
+					md.addBatch("DELETE FROM $table WHERE $where")
 					for (chunk in observations.chunked(INSERT_CHUNK)) {
-						md.addBatch("INSERT IGNORE INTO log (epoch, prefix, channel, value) VALUES " + chunk.joinToString(", ") { o ->
+						md.addBatch("INSERT IGNORE INTO $table (epoch, prefix, channel, value) VALUES " + chunk.joinToString(", ") { o ->
 							o.values.entries.joinToString(", ") { (channel, v) -> "(${o.epoch}, '$prefix', $channel, $v)" }
 						})
 					}
@@ -302,9 +302,12 @@ object Ghcnh
 	@JvmStatic
 	fun main(args: Array<String>) {
 		val usage = "usage: ghcnh.jar download <year | from-to> [prefix ...]\n" +
-			"       ghcnh.jar load [--dry-run] [<year | from-to>] [prefix ...]"
+			"       ghcnh.jar load [--dry-run] [--table <name>] [<year | from-to>] [prefix ...]"
 		val command = args.firstOrNull()
-		val rest = args.drop(1).filter { !it.startsWith("--") }
+		val (table, others) = try { MeteredDataConnector.tableOption(args.drop(1)) } catch (e: IllegalArgumentException) {
+			System.err.println(e.message); return
+		}
+		val rest = others.filter { !it.startsWith("--") }
 		val hasYears = rest.firstOrNull()?.matches(Regex("""\d{4}(-\d{4})?""")) == true
 		try { when (command) {
 			"download" -> {
@@ -313,7 +316,7 @@ object Ghcnh
 			}
 			"load" -> {
 				val years = if (hasYears) yearRange(rest[0]) else LOAD_FROM..currentYear()
-				load(years, stations(if (hasYears) rest.drop(1) else rest), "--dry-run" in args)
+				load(years, stations(if (hasYears) rest.drop(1) else rest), "--dry-run" in args, table)
 			}
 			else -> System.err.println(usage)
 		} } catch (e: IllegalArgumentException) {

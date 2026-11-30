@@ -5,8 +5,8 @@
 #   sh/reseed-local-db.sh larsi-sensors      just the ones named
 #
 # Every table is copied whole (schema and data), except the time-series log tables - every
-# `*_log` table of larsi-sensors and the `log` table of larsi-weather2, millions of rows each -
-# which get their schema plus the last DAYS days of each series (per channel; per prefix and
+# `*_log` table of larsi-sensors and larsi-weather2's `weather_log` (and `log` until it is
+# dropped), millions of rows each - which get their schema plus the last DAYS days of each series (per channel; per prefix and
 # channel for weather), counted back from that series' own newest reading, so a station that
 # stopped logging years ago still has its final month. The default 31 days gives every report a
 # full month (lines, daily bands, zoom, the hourly/daily toggle) at about 2.6M rows (2026-11);
@@ -41,7 +41,7 @@ lcl()       { mariadb               -h localhost    -u "$DB_USER" "$@"; }
 log_tables() {
   case "$1" in
     larsi-sensors)  prod -N -e "SHOW TABLES LIKE '%\\_log'" "$1" ;;
-    larsi-weather2) echo log ;;
+    larsi-weather2) prod -N -e "SHOW TABLES LIKE '%log'" "$1" ;;  # weather_log, and log until it is dropped
   esac
 }
 series_cols() { [ "$1" = larsi-weather2 ] && echo "prefix, channel" || echo "channel"; }

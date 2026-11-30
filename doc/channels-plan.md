@@ -1,14 +1,15 @@
 # Plan: channels 6-10 (rain, gust, clouds, present weather, visibility)
 
 Status (2026-11-29): `Metar.kt` parses all 11 channels, with tests (section 4 has the check against
-all of 2026), and `Ghcnh.kt` reads every channel from the `REM` METAR with it (section 3). Not built
-yet: the table option, the rebuild, the site, the CYD. The jars must not be deployed before the
-rebuild: both writers now write clouds to channel 8.
+all of 2026), `Ghcnh.kt` reads every channel from the `REM` METAR with it (section 3), and the tools
+write the new table `weather_log` by default, or the `--table` given (section 5). Not done yet: the
+rebuild, the site, the CYD. The jars must not be deployed before the switch (section 5, step 5):
+they write `weather_log`, with clouds on channel 8.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
 to match a hobby weather station and EPW files. Both writers now read the raw METAR (AWC live,
 GHCNh's `REM` column for the archive), and a METAR carries more. This plan adds four channels,
-renumbers clouds, and rebuilds the table once with all of them.
+renumbers clouds, and loads them all into a new table, `weather_log`, which replaces `log`.
 
 ## 1. The channels
 
@@ -179,26 +180,37 @@ ship.
 
 ## 5. Rebuild and deploy
 
-The table is rebuilt into a new one and swapped in, so the site keeps its data during the load and
-the old table is the rollback. The loaders take the table name as an option for this. Every prod
-statement is shown to Lars first.
+The data goes into a new table, `weather_log` (named like larsi-sensors' `{prefix}_log` tables),
+next to `log`, which stays as it is: the live job keeps writing `log` and the site keeps reading
+it during the load. Then the site and the writers switch to `weather_log` in one deploy, and `log`
+is dropped once that has run without problems. Nothing is renamed, and until the drop the old
+table and the old code are the rollback. The tools write `weather_log` by default
+(`MeteredDataConnector.WEATHER_LOG`); `--table <name>` (ghcnh.jar load, aviationweather.jar and its
+fill) names another table. Every prod statement is shown to Lars first.
 
-1. Pause the aviationweather Jenkins job.
-2. `CREATE TABLE log_new LIKE log;`
-3. `ghcnh.jar load 2026` into `log_new` (download the current files first). 2026 only at first,
-   to see how big the table gets. The site then shows 2026 only, until 2025 is loaded into the
-   live table (`ghcnh.jar load 2025`; its runs only replace their own hours).
-4. `aviationweather.jar fill --days 30` into `log_new`: the hours after GHCNh's last.
-5. Compare `log_new` with `log` over 2026: channels 0-5 equal, 8 equal to the old 6, row counts
-   per channel, size.
-6. `RENAME TABLE log TO log_old, log_new TO log;` (one statement, atomic).
-7. Deploy the site's changes (below) right away, clear `api/weather/history`'s file cache, and
-   load every weather page.
-8. Re-enable the aviationweather job; its catch-up fills the hours since step 4.
-9. After a few days without problems, `DROP TABLE log_old;`
+1. `CREATE TABLE weather_log LIKE log;` (the same columns, keys and engine).
+2. `ghcnh.jar download 2026`, then `ghcnh.jar load 2026` (into `weather_log`). 2026 only at first,
+   to see how big the table gets; the site then shows 2026 only, until `ghcnh.jar load 2025` (its
+   runs only replace their own hours).
+3. `aviationweather.jar fill --days 30` (into `weather_log`): the hours after GHCNh's last. Run it
+   from the build's jar, not the deployed one, which still writes `log`.
+4. Compare `weather_log` with `log` over 2026: channels 0-5 equal (but for the differences of
+   section 3), 8 equal to the old 6, row counts per channel, size.
+5. The switch, in one go:
+   1. Pause the aviationweather and aviationweather-fill Jenkins jobs.
+   2. Deploy the jars (aviationweather, ghcnh, zeus: all on `weather_log` and channels 0-10).
+   3. Deploy the site's changes (below), clear `api/weather/history`'s file cache, and load every
+      weather page.
+   4. Run `aviationweather.jar` once: it catches `weather_log` up from its last reading (step 3).
+   5. Re-enable the jobs.
+6. After a few days without problems, `DROP TABLE log;`. A rollback before that: the jars before
+   the switch and the site's previous commit, which read and write `log` (`fill` makes up the
+   hours it missed).
 
-The site's changes, prepared before step 1 and deployed in step 7:
+The site's changes, prepared before step 1 and deployed in step 5:
 
+- `weather_log` instead of `log` in `api/weather/current.php`, `history.php`, `sensors.php`,
+  `data.php` and `yyyymm.php`.
 - `api/weather/sensors.php` (`$SENSOR_META`), `api/weather/graphs.php` (presets: rain,
   `rainfallMm`/`rainfallIn`, gust, clouds on 8), `api/weather/current.php` and `history.php`
   (`$sensor_ids`), `weather/index.php` (the map's clouds on 8), the report page's rain buckets
