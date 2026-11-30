@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
-/** Covers Metar.parse, the METAR text into store-ready values. The METARs are real (GeoNames,
+/** Covers Metar.parse, the METAR text into store-ready values, firstReport and hourly. The METARs are real (GeoNames,
  *  NOAA's GHCNh and AWC). No network or database involved. */
 class MetarTest
 {
@@ -207,5 +207,71 @@ class MetarTest
 		assertEquals(true, Metar.hasTGroup("KROC 101053Z AUTO 28010KT 10SM CLR 11/// A2992 RMK AO2 T0106"))   // no dew point
 		assertEquals(false, Metar.hasTGroup("KROC 101053Z 28010KT 10SM CLR 11/02 A2992"))                    // no remarks
 		assertEquals(false, Metar.hasTGroup(""))
+		// the T group of a second METAR appended in GHCNh's REM is not this one's
+		assertEquals(false, Metar.hasTGroup("KDRA 111753Z AUTO 18019G28KT 10SM CLR 19/M02 A2991 RMK AO2 SLP096 METAR KDRA 111853Z AUTO 18023G32KT 10SM CLR 20/M04 A2989 RMK AO2 SLP088 T02001039"))
+	}
+
+	@Test
+	fun `firstReport strips GHCNh's message number and the end mark`() {
+		assertEquals("METAR KLAA 010053Z AUTO 20009KT 10SM CLR 03/M05 A3007 RMK AO2 SLP207 T00331050 \$",
+			Metar.firstReport("MET081METAR KLAA 010053Z AUTO 20009KT 10SM CLR 03/M05 A3007 RMK AO2 SLP207 T00331050 \$="))
+		assertEquals("METAR KBLV 051355Z 06008KT RMK AO2A", Metar.firstReport("MET164 METAR KBLV 051355Z 06008KT RMK AO2A"))
+		val awc = "METAR KROC 110554Z 24005KT 10SM FEW070 04/03 A2996 RMK AO2 SLP149 T00390028 10122 20039 50001 \$"
+		assertEquals(awc, Metar.firstReport(awc))   // AWC's rawOb comes back unchanged
+	}
+
+	@Test
+	fun `firstReport ends at a ZCZC bulletin or before a second METAR`() {
+		// KSAV 2026-02-13: a bulletin after the remarks
+		assertEquals("METAR KSAV 131553Z VRB06KT 10SM FEW120 FEW250 13/03 A3022 RMK AO2 SLP234 T01280033",
+			Metar.firstReport("METAR KSAV 131553Z VRB06KT 10SM FEW120 FEW250 13/03 A3022 RMK AO2 SLP234 T01280033 ZCZC CAERR7SAV ALL .A SAV 0213 DH1600/PPH 0.00 ZCZC CAEMTRSAV ALL="))
+		// a second METAR without a bulletin, with and without its report type, and a correction
+		assertEquals("KDRA 111753Z AUTO 18019G28KT RMK AO2 SLP096",
+			Metar.firstReport("KDRA 111753Z AUTO 18019G28KT RMK AO2 SLP096 METAR KDRA 111853Z AUTO 18023G32KT RMK AO2 SLP088"))
+		assertEquals("KDRA 111753Z AUTO 18019G28KT RMK AO2 SLP096",
+			Metar.firstReport("KDRA 111753Z AUTO 18019G28KT RMK AO2 SLP096 KDRA 111853Z AUTO 18023G32KT RMK AO2 SLP088"))
+		assertEquals("KNKT 071455Z VRB06KT RMK AO2",
+			Metar.firstReport("KNKT 071455Z VRB06KT RMK AO2 METAR COR KNKT 071555Z 20007KT RMK AO2"))
+		assertEquals("KNKT 071455Z VRB06KT RMK AO2",
+			Metar.firstReport("KNKT 071455Z VRB06KT RMK AO2 KNKT COR 071555Z 20007KT RMK AO2"))
+		// a repeated time is not a second report (KNKT 2026-06-06, KBKF)
+		assertEquals("METAR KNKT 061755Z COR 061755Z 21010KT 7SM BKN020 BKN100 21/16 A2995 RMK SLP139 T02060156 \$",
+			Metar.firstReport("METAR KNKT 061755Z COR 061755Z 21010KT 7SM BKN020 BKN100 21/16 A2995 RMK SLP139 T02060156 \$"))
+		// a correction repeating the header: the second is the report (KNKT 2026-04-12)
+		assertEquals("COR METAR KNKT 120755Z 35016KT 7SM CLR 02/M08 A3033 RMK AO2 SLP268 P0000 T00221078",
+			Metar.firstReport("METAR KNKT 120755Z COR METAR KNKT 120755Z 35016KT 7SM CLR 02/M08 A3033 RMK AO2 SLP268 P0000 T00221078"))
+		// the next report's type glued to the end mark (KLAM 2026-03-05)
+		assertEquals("KLAM 051950Z AUTO 31025G35KT RMK AO2 T02020034",
+			Metar.firstReport("KLAM 051950Z AUTO 31025G35KT RMK AO2 T02020034 \$METAR KLAM 051955Z AUTO 31025G35KT RMK AO2"))
+		// a stray report type after the time is not a second report (KNKT 2026-11-07)
+		assertEquals("METAR COR KNKT 070755Z METAR 33013G22KT 7SM SKC 04/M01 A2976 RMK 70039101",
+			Metar.firstReport("MET074METAR COR KNKT 070755Z METAR 33013G22KT 7SM SKC 04/M01 A2976 RMK 70039101="))
+		assertEquals("", Metar.firstReport(""))
+	}
+
+	@Test
+	fun `parse reads the first report only`() {
+		// KDRA 2026-04-11: the bulletin and the next hour's METAR would give 20.0 C and 1008.8 hPa
+		val v = Metar.parse("KDRA 111753Z AUTO 18019G28KT 10SM CLR 19/M02 A2991 RMK AO2 PK WND 17029/1705 SLP096 T01891017 10189 " +
+			"20128 51013 ZCZC RNORR7DRA ALL .A DRA 0411 DH1800/PPH 0.00 ZCZC RNOMTRDRA ALL METAR KDRA 111853Z AUTO " +
+			"18023G32KT 10SM CLR 20/M04 A2989 RMK AO2 PK WND 18034/1842 SLP088 P0002 T02001039")
+		assertEquals("18.9", v[Metar.TEMPERATURE])
+		assertEquals("1009.6", v[Metar.PRESSURE])
+		assertEquals("0.0", v[Metar.RAIN])   // the second METAR's P0002 is not this hour's
+		assertEquals(Metar.parse("METAR COR KNKT 070755Z 33013G22KT 7SM SKC 04/M01 A2976 RMK 70039101"),
+			Metar.parse("MET074METAR COR KNKT 070755Z METAR 33013G22KT 7SM SKC 04/M01 A2976 RMK 70039101="))
+	}
+
+	@Test
+	fun `hourly keeps the station's own minute, else the latest with a T group, else the latest`() {
+		val h = 1_800_000_000 / 3600 * 3600
+		data class R(val epoch: Int, val t: Boolean)
+		fun pick(station: String, vararg r: R) = Metar.hourly(r.toList(), station, { it.epoch }, { it.t }).map { (it.epoch - h) / 60 }
+		assertEquals(listOf(55, 60 + 55), pick("KLAM", R(h + 55 * 60, true), R(h + 15 * 60, true), R(h + 60 * 60 + 55 * 60, false), R(h + 60 * 60 + 35 * 60, false)))
+		assertEquals(listOf(55), pick("KBLV", R(h + 55 * 60, true), R(h + 57 * 60, false)))
+		assertEquals(listOf(53), pick("KCYS", R(h + 53 * 60, true), R(h + 55 * 60, true)))
+		assertEquals(listOf(53), pick("kcys", R(h + 53 * 60, true), R(h + 55 * 60, true)))
+		assertEquals(listOf(55), pick("KCYS", R(h + 55 * 60, true)))   // no :53 in the hour
+		assertEquals(emptyList<Int>(), pick("KROC"))
 	}
 }

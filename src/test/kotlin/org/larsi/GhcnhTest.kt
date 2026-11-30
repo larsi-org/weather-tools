@@ -9,8 +9,8 @@ import org.junit.jupiter.api.Test
 import org.larsi.util.Icao
 import org.larsi.util.Metar
 
-/** Covers Ghcnh's pure parsing (station ids, quality codes, clouds, one PSV row) and the runs a
- *  load deletes; no file, network or database involved. */
+/** Covers Ghcnh's pure parsing (station ids, quality codes, one PSV row read by Metar.parse and
+ *  filtered by GHCNh's checks) and the runs a load deletes; no file, network or database involved. */
 class GhcnhTest
 {
 	private val header = listOf(
@@ -20,9 +20,7 @@ class GhcnhTest
 		"relative_humidity", "relative_humidity_Quality_Code", "relative_humidity_Report_Type",
 		"sea_level_pressure", "sea_level_pressure_Quality_Code", "sea_level_pressure_Report_Type",
 		"wind_direction", "wind_direction_Quality_Code", "wind_direction_Report_Type",
-		"wind_speed", "wind_speed_Quality_Code", "wind_speed_Report_Type",
-		"sky_cover_summation_1", "sky_cover_summation_1_Report_Type",
-		"sky_cover_summation_2", "sky_cover_summation_2_Report_Type", "REM")
+		"wind_speed", "wind_speed_Quality_Code", "wind_speed_Report_Type", "REM")
 	private val col = header.withIndex().associate { (i, name) -> name to i }
 
 	private fun row(vararg pairs: Pair<String, String>): List<String> {
@@ -38,9 +36,11 @@ class GhcnhTest
 		"sea_level_pressure" to "1016.0", "sea_level_pressure_Quality_Code" to "5", "sea_level_pressure_Report_Type" to "FM15",
 		"wind_direction" to "230", "wind_direction_Quality_Code" to "5", "wind_direction_Report_Type" to "FM15",
 		"wind_speed" to "3.1", "wind_speed_Quality_Code" to "5", "wind_speed_Report_Type" to "FM15",
-		"sky_cover_summation_1" to "FEW:02;", "sky_cover_summation_1_Report_Type" to "FM15",
-		"sky_cover_summation_2" to "BKN:07;", "sky_cover_summation_2_Report_Type" to "FM15",
-		*overrides)
+		"REM" to KROC, *overrides)
+
+	private val KROC = "MET081METAR KROC 031554Z 23006KT 10SM FEW020 BKN070 02/M01 A3001 RMK AO2 SLP160 T00171011 \$="
+	private val ALL = mapOf(0 to "1.7", 1 to "-1.1", 2 to "82", 3 to "1016.0", 4 to "230", 5 to "3.1", 6 to "0.0",
+		8 to "6", 10 to "16.09")
 
 	@Test
 	fun stationIdIsUsw000PlusWban() {
@@ -54,46 +54,67 @@ class GhcnhTest
 	}
 
 	@Test
-	fun cloudsTakeTheHighestLayer() {
-		assertEquals(0, Ghcnh.cloudCode(listOf("CLR:00;")))
-		assertEquals(2, Ghcnh.cloudCode(listOf("FEW:02;")))
-		assertEquals(4, Ghcnh.cloudCode(listOf("FEW:02;", "SCT:04;")))
-		assertEquals(6, Ghcnh.cloudCode(listOf("SCT:04;", "BKN:07;")))
-		assertEquals(10, Ghcnh.cloudCode(listOf("BKN:07;", "OVC:08;")))
-		assertEquals(10, Ghcnh.cloudCode(listOf("VV:09;")))
-		assertNull(Ghcnh.cloudCode(emptyList()))
-	}
-
-	@Test
 	fun epochIsUtc() {
 		assertEquals(1704297240, Ghcnh.parseEpoch("2024-01-03T15:54:00"))
 	}
 
 	@Test
-	fun metarRowGivesAllSevenChannels() {
+	fun `a METAR row is Metar parse of its REM`() {
 		val o = Ghcnh.parseRow(metar(), col)!!
 		assertEquals(1704297240, o.epoch)
-		assertEquals(mapOf(0 to "1.7", 1 to "-1.1", 2 to "82", 3 to "1016.0", 4 to "230", 5 to "3.1", 8 to "6"), o.values)
+		assertEquals(ALL, o.values)
+		assertEquals(Metar.parse(KROC), o.values)
+	}
+
+	@Test
+	fun `GHCNh's value columns are not read`() {
+		// the columns disagree with the METAR (a calm hour stored as direction 0, no clouds): the METAR wins
+		val o = Ghcnh.parseRow(metar("wind_direction" to "0", "temperature" to "9.9",
+			"REM" to "MET081METAR KROC 031554Z 00000KT 10SM CLR 02/M01 A3001 RMK AO2 SLP160 T00171011 \$="), col)!!
+		assertFalse(Metar.WIND_DIRECTION in o.values)
+		assertEquals("0.0", o.values[Metar.WIND_SPEED])
+		assertEquals("1.7", o.values[Metar.TEMPERATURE])
+		assertEquals("0", o.values[Metar.CLOUDS])
 	}
 
 	@Test
 	fun nonMetarRowsAreSkipped() {
 		assertNull(Ghcnh.parseRow(metar("temperature_Report_Type" to "FM12"), col))
 		assertNull(Ghcnh.parseRow(row("DATE" to "2026-01-01T00:05:00"), col)) // a 5-minute precipitation row
+		assertNull(Ghcnh.parseRow(metar("REM" to ""), col))                    // no METAR text
 	}
 
 	@Test
-	fun calmOrVariableWindHasNoDirection() {
-		val o = Ghcnh.parseRow(metar("wind_direction" to "999", "wind_speed" to "0.0"), col)!!
-		assertFalse(4 in o.values)
-		assertEquals("0.0", o.values[5])
+	fun `a value GHCNh's checks failed is dropped`() {
+		val o = Ghcnh.parseRow(metar("sea_level_pressure_Quality_Code" to "7", "wind_direction_Quality_Code" to "c"), col)!!
+		assertEquals(ALL - Metar.PRESSURE - Metar.WIND_DIRECTION, o.values)
 	}
 
 	@Test
-	fun failedOrMissingValuesAreDropped() {
-		val o = Ghcnh.parseRow(metar("sea_level_pressure" to "", "dew_point_temperature_Quality_Code" to "s",
-			"relative_humidity_Report_Type" to "FM16"), col)!!
-		assertEquals(setOf(0, 4, 5, Metar.CLOUDS), o.values.keys)
+	fun `a failed temperature or dew point drops the humidity too`() {
+		assertEquals(ALL - Metar.DEW_POINT - Metar.RELATIVE_HUMIDITY,
+			Ghcnh.parseRow(metar("dew_point_temperature_Quality_Code" to "s"), col)!!.values)
+		assertEquals(ALL - Metar.TEMPERATURE - Metar.RELATIVE_HUMIDITY,
+			Ghcnh.parseRow(metar("temperature_Quality_Code" to "2"), col)!!.values)
+		assertEquals(ALL - Metar.RELATIVE_HUMIDITY,
+			Ghcnh.parseRow(metar("relative_humidity_Quality_Code" to "f"), col)!!.values)
+	}
+
+	@Test
+	fun `a quality code of another source's value is ignored`() {
+		// the column holds a SYNOP's value: its check says nothing about the METAR's
+		val o = Ghcnh.parseRow(metar("sea_level_pressure_Report_Type" to "FM12", "sea_level_pressure_Quality_Code" to "7"), col)!!
+		assertEquals(ALL, o.values)
+	}
+
+	@Test
+	fun `a bulletin or a second METAR in REM is cut off`() {
+		val kdra = "KDRA 111753Z AUTO 18019G28KT 10SM CLR 19/M02 A2991 RMK AO2 PK WND 17029/1705 SLP096 T01891017 10189 " +
+			"20128 51013 ZCZC RNORR7DRA ALL .A DRA 0411 DH1800/PPH 0.00 ZCZC RNOMTRDRA ALL METAR KDRA 111853Z AUTO " +
+			"18023G32KT 10SM CLR 20/M04 A2989 RMK AO2 PK WND 18034/1842 SLP088 T02001039"
+		val o = Ghcnh.parseRow(metar("REM" to kdra), col)!!
+		assertEquals("18.9", o.values[Metar.TEMPERATURE])
+		assertEquals("1009.6", o.values[Metar.PRESSURE])
 	}
 
 	@Test
@@ -123,10 +144,11 @@ class GhcnhTest
 	fun `hourly keeps the hour's latest METAR, or the station's own minute`() {
 		val h = 1_800_000_000 / 3600 * 3600
 		fun o(min: Int, hour: Int = 0) = Ghcnh.Observation(h + hour * 3600 + min * 60, emptyMap())
-		val twenty = listOf(o(15), o(35), o(55), o(48, 1), o(53, 1))   // 20-minute METARs; an extra before :53
-		assertEquals(listOf(o(55), o(53, 1)), Ghcnh.hourly(twenty))
-		val kcys = listOf(o(53), o(55), o(55, 1))                       // second instrument at :55
-		assertEquals(listOf(o(53), o(55, 1)), Ghcnh.hourly(kcys, 53))   // :53 when the hour has it
+		val twenty = listOf(o(15), o(35), o(55), o(48, 1), o(53, 1))       // 20-minute METARs; an extra before :53
+		assertEquals(listOf(o(55), o(53, 1)), Ghcnh.hourly(twenty, "klam"))
+		val kcys = listOf(o(53), o(55), o(55, 1))                           // second instrument at :55
+		assertEquals(listOf(o(53), o(55, 1)), Ghcnh.hourly(kcys, "kcys"))   // :53 when the hour has it
+		assertEquals(listOf(o(55), o(55, 1)), Ghcnh.hourly(kcys, "klam"))   // only KCYS's own minute
 	}
 
 	@Test
@@ -134,7 +156,7 @@ class GhcnhTest
 		val h = 1_800_000_000 / 3600 * 3600
 		fun o(min: Int, t: Boolean, hour: Int = 0) = Ghcnh.Observation(h + hour * 3600 + min * 60, emptyMap(), t)
 		val kblv = listOf(o(55, true), o(57, false), o(15, false, 1), o(35, false, 1), o(55, false, 1))
-		assertEquals(listOf(o(55, true), o(55, false, 1)), Ghcnh.hourly(kblv))   // no T group in the hour: the latest
+		assertEquals(listOf(o(55, true), o(55, false, 1)), Ghcnh.hourly(kblv, "kblv"))   // no T group in the hour: the latest
 	}
 
 	@Test

@@ -47,7 +47,7 @@ import org.larsi.util.Ntfy
  *
  * --dry-run fetches and prints what would be stored, and writes nothing.
  *
- * Which METAR an hour keeps ([hourly]; Ghcnh.hourly uses the same rule, and Ghcnh's header has the
+ * Which METAR an hour keeps ([hourly], by [Metar.hourly], the rule Ghcnh uses too; Ghcnh's header has the
  * full counts, measured on the 2025-2026 archive of all 304 stations, 4.91 million station-hours):
  * - Only METARs (AWC's `metarType` METAR, GHCNh's FM15) are stored; SPECIs (special reports on a
  *   change in the weather) are left out.
@@ -64,8 +64,9 @@ import org.larsi.util.Ntfy
  *   in tenths: KBLV 2025-01-05 13:55 "... SLP215 P0003 T10361049", 13:57 "... CIG 009V011 SLP215".
  *   Taking the latest would store -4.0 C instead of -3.6 C (about 3,000 hours in 2025-2026). So the
  *   hour keeps its latest METAR WITH a T group ([Metar.hasTGroup]), and the latest when none has one
- *   (3.6% of hours, mostly a few stations whose METARs rarely carry it). No station names are
- *   needed; Ghcnh's one exception, KCYS's second instrument at :55, is not in AWC's data.
+ *   (3.6% of hours, mostly a few stations whose METARs rarely carry it). The one station rule,
+ *   KCYS's own :53 next to a second instrument at :55 ([Metar.OWN_MINUTE]), changes nothing
+ *   here: AWC has only the :53 one.
  *
  * Why an hour can change after it is stored: the normal run stores an hour's pick so far, before
  * the hour is over, so the newest reading is as recent as AWC's. The 13:45 run stores KLAM's 13:35;
@@ -123,14 +124,13 @@ object AviationWeather
 		reports.filter { it.icao == icao && it.type == "METAR" && it.epoch > after }
 			.distinctBy { it.epoch }.sortedBy { it.epoch }
 
-	/** One METAR per clock hour (UTC): the hour's latest with a T group ([Metar.hasTGroup]), else
-	 *  the hour's latest (see the header for why), and only for hours over by `until` (null: every
-	 *  hour, an hour still running gives its pick so far). Input oldest first, output too. */
+	/** One METAR per clock hour (UTC) of one station's `metars`, by [Metar.hourly] (the rule both
+	 *  writers share), and only for hours over by `until` (null: every hour, an hour still running
+	 *  gives its pick so far). Output oldest first. */
 	@JvmStatic
 	fun hourly(metars: List<Report>, until: Int? = null): List<Report> =
-		metars.groupBy { it.epoch / 3600 }.filterKeys { until == null || (it + 1) * 3600 <= until }.values
-			.map { h -> h.filter { Metar.hasTGroup(it.raw) }.maxByOrNull { it.epoch } ?: h.maxBy { it.epoch } }
-			.sortedBy { it.epoch }
+		Metar.hourly(metars.filter { until == null || (it.epoch / 3600 + 1) * 3600 <= until },
+			metars.firstOrNull()?.icao ?: "", { it.epoch }, { Metar.hasTGroup(it.raw) })
 
 	/** The start of the clock hour (UTC) of `epoch`. */
 	fun hourStart(epoch: Int): Int = epoch / 3600 * 3600

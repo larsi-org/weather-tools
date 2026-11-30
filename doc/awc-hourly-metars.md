@@ -80,10 +80,11 @@ Do not round the times. (By aviation convention a routine report at :53 is the o
 the next full hour; this repo keys by the clock hour the report was made in. Pick one and say
 which.)
 
-**The rule (`AviationWeather.hourly`):** of the hour's METARs, keep the latest one that has a T
-group in its remarks; when none has one, the latest. A T group is a remarks token
-`T[01]ddd` optionally followed by `[01]ddd` (`Metar.hasTGroup`: search only after ` RMK `). No
-station names are needed.
+**The rule (`Metar.hourly`, used by `AviationWeather.hourly` and `Ghcnh.hourly`):** of the hour's
+METARs, keep the latest one that has a T group in its remarks; when none has one, the latest. A T
+group is a remarks token `T[01]ddd` optionally followed by `[01]ddd` (`Metar.hasTGroup`: search
+only after ` RMK `). No station names are needed from AWC; the one station rule (KCYS keeps its
+own :53 next to a second instrument at :55) matters only in NOAA's archive.
 
 Why, measured on NOAA's 2025-2026 archive of 304 US stations (4.91 million station-hours):
 

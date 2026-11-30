@@ -1,9 +1,12 @@
 package org.larsi.util
 
 /**
- * Reads a METAR's text into the values `log` stores, the same way NOAA's GHCNh archive reads it.
- * AviationWeather stores from AWC's `rawOb`, Ghcnh from the METAR in GHCNh's `REM` column. A
- * leading report type ("METAR KROC ...", as AWC sends it) is read past like the station and time.
+ * The one METAR reader of both writers: a METAR's text to the values `log` stores ([parse]), and
+ * which METAR of an hour is stored ([hourly]). AviationWeather reads AWC's `rawOb`, Ghcnh the
+ * METAR in GHCNh's `REM` column, so the archive and the live series agree by construction. Both
+ * take the raw text as it comes: [firstReport] cuts it to the one report (GHCNh's `MET081`
+ * prefix, a bulletin or a second METAR appended). A leading report type ("METAR KROC ...", as AWC
+ * sends it) is read past like the station and time.
  */
 object Metar
 {
@@ -41,17 +44,71 @@ object Metar
 	private val REMARK_TEMPERATURES = Regex("""^T([01])(\d{3})(?:([01])(\d{3}))?$""")
 	private val REMARK_SEA_LEVEL_PRESSURE = Regex("""^SLP(\d{3})$""")
 
+	private val TIME = Regex("""^\d{6}Z$""")
+	private val GHCNH_PREFIX = Regex("""^MET\d{3}\s*""")
+	private val REPORT_WORDS = setOf("METAR", "SPECI", "COR")
+	private val STATION = Regex("""^[A-Z][A-Z0-9]{3}$""")
+
+	/** The first report of a raw text, as one space-separated line. GHCNh's `REM` column starts the
+	 *  METAR with a message number (`MET081METAR KLAA ...`), ends it with `=`, and in a few hundred
+	 *  rows of 2026 carries more after it: a ZCZC bulletin (KDRA, KSAV: `... T00941039 ZCZC
+	 *  RNORR7DRA ALL .A DRA 0213 DH1600/PPH 0.00 ZCZC RNOMTRDRA ALL METAR KDRA 131653Z ...`) or the
+	 *  next hour's METAR, whose remarks would otherwise overwrite this one's T, SLP and P groups.
+	 *  The report ends at `=`, at `ZCZC`, or before the station (and METAR, SPECI, COR) of a second
+	 *  time group; a time without a station before it is a repeat, not a new report (KNKT
+	 *  2026-06-06: `METAR KNKT 061755Z COR 061755Z 21010KT ...`), and a header with nothing after
+	 *  it is followed by the real report. AWC's `rawOb` comes back unchanged. */
+	@JvmStatic
+	fun firstReport(text: String): String {
+		val tokens = text.trim().replaceFirst(GHCNH_PREFIX, "").substringBefore('=').trim().split(Regex("""\s+"""))
+		val time = tokens.indexOfFirst { TIME.matches(it) }
+		var end = tokens.size
+		if (time >= 0) for (i in time + 1 until tokens.size) {
+			if (tokens[i] == "ZCZC") { end = i; break }
+			if (TIME.matches(tokens[i])) {
+				var station = i - 1
+				if (tokens[station] == "COR") station--           // KNKT COR 071455Z
+				if (station <= time || tokens[station] in REPORT_WORDS || !STATION.matches(tokens[station])) continue
+				end = station
+				while (end > time + 1 && tokens[end - 1].removePrefix("$") in REPORT_WORDS) end--  // "$METAR" after the end mark
+				break
+			}
+		}
+		// only a header before the second report: a correction repeating it (KNKT 2026-04-12:
+		// "METAR KNKT 120755Z COR METAR KNKT 120755Z 35016KT ..."), so the second is the report
+		if (time >= 0 && end == time + 1 && end < tokens.size) return firstReport(tokens.subList(end, tokens.size).joinToString(" "))
+		return tokens.subList(0, end).joinToString(" ")
+	}
+
+	/** Stations with a second instrument's METARs at a fixed minute next to their own, by the own
+	 *  METAR's minute: KCYS sends :53 and :55 in nearly every hour, with clearly different values;
+	 *  AWC has only the :53 one (see Ghcnh's header). */
+	val OWN_MINUTE = mapOf("kcys" to 53)
+
+	/** One METAR per clock hour (UTC) of one station's `reports`: the one at the station's
+	 *  [OWN_MINUTE] when the hour has it, else the hour's latest with a T group ([hasTGroup] gives
+	 *  `tGroup`), else the hour's latest. Both writers keep the hour this way; Ghcnh's header has
+	 *  the measurements behind the rule. Output sorted by epoch. */
+	fun <T> hourly(reports: List<T>, station: String, epoch: (T) -> Int, tGroup: (T) -> Boolean): List<T> {
+		val own = OWN_MINUTE[station.lowercase()]
+		return reports.groupBy { epoch(it) / 3600 }.values.map { h ->
+			own?.let { m -> h.filter { epoch(it) / 60 % 60 == m }.maxByOrNull(epoch) }
+				?: h.filter(tGroup).maxByOrNull(epoch) ?: h.maxBy(epoch)
+		}.sortedBy(epoch)
+	}
+
 	private val T_GROUP = Regex("""\sT[01]\d{3}(?:[01]\d{3})?(?=\s|$)""")
 
 	/** Whether the remarks carry the T group (temperature and dew point in tenths). The regular
 	 *  hourly METAR does; an extra METAR a few minutes later in the same hour mostly does not (KBLV
 	 *  2025-01-05: 13:55 "... SLP215 P0003 T10361049", 13:57 "... CIG 009V011 SLP215"), so the hour
-	 *  keeps the latest one with a T group ([hasTGroup] in AviationWeather.hourly and Ghcnh.hourly).
-	 *  Stations that never send one keep the hour's latest. */
+	 *  keeps the latest one with a T group ([hourly]). Stations that never send one keep the hour's
+	 *  latest. Reads the [firstReport] only. */
 	@JvmStatic
 	fun hasTGroup(metar: String): Boolean {
-		val rmk = metar.indexOf(" RMK ")
-		return rmk >= 0 && T_GROUP.containsMatchIn(metar.substring(rmk))
+		val report = firstReport(metar)
+		val rmk = report.indexOf(" RMK ")
+		return rmk >= 0 && T_GROUP.containsMatchIn(report.substring(rmk))
 	}
 
 	private fun tenths(value: Double): String = String.format(java.util.Locale.US, "%.1f", value).let { if (it == "-0.0") "0.0" else it }
@@ -191,10 +248,10 @@ object Metar
 	 *    than") give their bound.
 	 *  Only the body (before RMK) is read for wind, visibility, weather, temperatures and clouds,
 	 *  so remarks such as "FEW CB" cannot pass for a layer; a trend (NOSIG, BECMG, TEMPO) ends the
-	 *  body. */
+	 *  body. Reads the [firstReport] only, so any raw text can be passed. */
 	@JvmStatic
 	fun parse(metar: String): Map<Int, String> {
-		val tokens = metar.trim().split(Regex("""\s+"""))
+		val tokens = firstReport(metar).split(Regex("""\s+"""))
 		val rmk = tokens.indexOf("RMK").let { if (it < 0) tokens.size else it }
 		val time = tokens.indexOfFirst { it.length == 7 && it.endsWith("Z") && it.substring(0, 6).all(Char::isDigit) }
 		val trend = tokens.subList(0, rmk).indexOfFirst { it in TREND }.let { if (it < 0) rmk else it }

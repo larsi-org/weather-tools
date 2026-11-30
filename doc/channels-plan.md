@@ -1,9 +1,9 @@
 # Plan: channels 6-10 (rain, gust, clouds, present weather, visibility)
 
 Status (2026-11-29): `Metar.kt` parses all 11 channels, with tests (section 4 has the check against
-all of 2026). Not built yet: `Ghcnh.kt` reading 6, 7, 9 and 10 from the METAR, the table option, the
-rebuild, the site, the CYD. The jars must not be deployed before the rebuild: AviationWeather now
-writes clouds to channel 8.
+all of 2026), and `Ghcnh.kt` reads every channel from the `REM` METAR with it (section 3). Not built
+yet: the table option, the rebuild, the site, the CYD. The jars must not be deployed before the
+rebuild: both writers now write clouds to channel 8.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
 to match a hobby weather station and EPW files. Both writers now read the raw METAR (AWC live,
@@ -122,13 +122,25 @@ group, else the latest; METARs only, no SPECIs). The new channels come from the 
   above (trace, `AO2` without `P`, `PNO`, `AO1`, gusts, several weather groups, fractional and
   `M` visibility). AviationWeather stores what it returns. Its `CHANNELS` list (the delete before
   an insert) becomes 0-10.
-- **`Ghcnh.kt`** reads 6, 7, 9 and 10 with `Metar.kt` from the `REM` METAR, not from GHCNh's
-  columns; 0-5 and clouds stay as now (columns, `sky_cover_summation`). The columns would make the
-  two writers disagree: GHCNh mixes two source streams (rows whose `REM` is `METAR ...=` and plain
-  ones) that convert differently (a 17 kt gust is 8.8 in one and 8.7 in the other, 10 SM is 16.093
-  or 16.09 km, `P0001` 0.2 or 0.3 mm); `precipitation` is empty for dry hours and holds 6-hour
-  totals in some hours without a `P` group (KDEN `60008` as 2.0); `M1/4SM` is 6.44 km in one
-  stream and 0.0 in the other.
+- **`Ghcnh.kt`** reads every channel with `Metar.kt` from the `REM` METAR, not from GHCNh's value
+  columns, so the two writers share one parser and one hour rule (`Metar.hourly`). The columns
+  would make them disagree: GHCNh mixes two source streams (rows whose `REM` is `METAR ...=` and
+  plain ones) that convert differently (a 17 kt gust is 8.8 in one and 8.7 in the other, 10 SM is
+  16.093 or 16.09 km, `P0001` 0.2 or 0.3 mm); `precipitation` is empty for dry hours and holds
+  6-hour totals in some hours without a `P` group (KDEN `60008` as 2.0); `M1/4SM` is 6.44 km in
+  one stream and 0.0 in the other. For 0-5 and clouds, on all 2026 METARs: direction 0 for a calm
+  wind (268,812 hours; the site's direction graph averages sin and cos of the bearing alone, so
+  each counts as a north wind), no clouds in 282,709 clear or obscured hours, a relative humidity
+  1 higher in 144,521 hours, and 18,154 wind speeds 0.1 apart.
+  - NOAA's quality check is kept: a value of channels 0-5 is dropped when GHCNh's check failed its
+    column (when that column holds the METAR's value, report type FM15), the humidity also with a
+    failed temperature or dew point. About 3,300 values in 2026, mostly temperature and dew
+    point; no gust or visibility value failed.
+  - `Metar.firstReport` cuts the raw text to one report: GHCNh's `MET081` prefix and `=`, and in
+    145 rows of 2026 a ZCZC bulletin (123, a February 13 batch at many stations) or other
+    stations' or hours' METARs appended (mostly military fields), whose remarks would overwrite the
+    T, SLP and P groups. `parse` and `hasTGroup` call it, so a caller passes the raw text.
+  - Every FM15 row of 2026 has METAR text but 17, and those are read too (`METAR COR KNKT ...`).
 - **The other repo's reader** (cyd-station's `Metar.cpp`, the board's own METAR parser) follows
   the same rules and test vectors, after the site (section 5).
 
@@ -137,7 +149,7 @@ ship.
 
 ## 4. Checks before the load
 
-- `MetarTest.kt` with the vectors above (done, all pass).
+- `MetarTest.kt` with the vectors above, `GhcnhTest.kt` for the row reading (done, all pass).
 - `Metar.kt` against GHCNh's columns on every FM15 METAR of 2026, all 304 stations (2,390,773;
   done 2026-11-29):
 

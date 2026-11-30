@@ -34,7 +34,7 @@ import org.larsi.util.WeatherToolsConfig
  *
  * load: replaces each station's rows in `log` with its file's METARs, from the files on disk (run
  * download first), only where the file has METARs. All of the file's METARs, sorted, are split into
- * runs wherever two neighbors are more than MAX_STEP apart (`runs`); for each run channels 0-6 from
+ * runs wherever two neighbors are more than MAX_STEP apart (`runs`); for each run channels 0-10 from
  * its first METAR to its last are deleted, then one METAR per hour (`hourly`) is inserted. A gap in
  * the file (NOAA's 2026-11-09 to 11-12 outage, anything after the file's last METAR, which is a few
  * days before the download) keeps what is stored there, which is AviationWeather's (`fill`); a file
@@ -44,14 +44,20 @@ import org.larsi.util.WeatherToolsConfig
  * Station id: USW000 + the WBAN part of Icao.usafWban (all 304 are in GHCNh's station list).
  *
  * GHCNh merges every source into one row per timestamp; each value carries its own report type,
- * source and quality code. Only METAR values (report type FM15) are kept; SPECI (FM16) and SYNOP
- * (FM12) are left out, as AviationWeather leaves out AWC's SPECIs. A value is dropped when GHCNh's
- * checks failed it: a letter code (a-z) or a legacy 2, 3, 6 or 7 (suspect or erroneous). Channels:
+ * source and quality code. Only METAR rows (report type FM15) are kept; SPECI (FM16) and SYNOP
+ * (FM12) are left out, as AviationWeather leaves out AWC's SPECIs.
  *
- *   0 temperature (C), 1 dew_point_temperature (C), 2 relative_humidity (%, derived by GHCNh),
- *   3 sea_level_pressure (hPa), 4 wind_direction (degrees; 999 = calm or variable, dropped),
- *   5 wind_speed (m/s), 6 clouds: the highest sky_cover_summation layer, coded as Metar.parse codes
- *   it (CLR/SKC 0, FEW 2, SCT 4, BKN 6, OVC and VV 10).
+ * Values: every channel comes from the row's raw METAR (the `REM` column) by Metar.parse, the
+ * parser AviationWeather uses, not from GHCNh's value columns. The columns would make the archive
+ * and the live series disagree: on all 2026 METARs (2,390,773) they store 0 for the direction of a
+ * calm wind (268,812 hours; Metar.parse leaves it out), no clouds in 282,709 clear or obscured
+ * hours, a relative humidity 1 higher in 144,521 hours, wind speeds rounded two ways (GHCNh mixes
+ * two source streams that convert differently), and 6-hour totals as rain in some hours (see
+ * doc/channels-plan.md). What the columns add is NOAA's quality check: a value of channels 0-5 is
+ * dropped when GHCNh's check failed its column (QUALITY_CHECKED; a letter code a-z or a legacy 2,
+ * 3, 6 or 7, suspect or erroneous; about 3,300 values in 2026, mostly temperature and dew point),
+ * and the relative humidity with a failed temperature or dew point. The other columns had no
+ * failed METAR value in 2026.
  *
  * Which METAR an hour keeps. Measured on the 2025 and 2026 files of all 304 stations (to
  * 2026-11-24, 4.91 million station-hours):
@@ -75,11 +81,11 @@ import org.larsi.util.WeatherToolsConfig
  *     its latest: about 3,000 hours where the two differ.
  *   - A second instrument: KCYS has a :53 and a :55 in nearly every hour (14,714 hours), both with
  *     T groups and clearly different values (2026-06-10 10:53 10.6 C, wind 280; 10:55 7.9 C, calm).
- *     AWC has only the :53 one, so KCYS keeps :53 (OWN_MINUTE), the only station-specific rule.
+ *     AWC has only the :53 one, so KCYS keeps :53 (Metar.OWN_MINUTE), the only station-specific rule.
  * - 175,587 hours (3.6%) have no METAR with a T group in the REM column at all, mostly at a few
  *   stations whose raw METARs rarely carry one (KANE, KIWA, KUNV, KOUN, 8,500 to 14,800 hours
  *   each). They keep the hour's latest.
- * The rule is the same as AviationWeather.hourly's, so the archive and the live series agree.
+ * The rule is Metar.hourly, which AviationWeather uses too, so the archive and the live series agree.
  */
 object Ghcnh
 {
@@ -96,17 +102,14 @@ object Ghcnh
 	 *  column) has the T group ([Metar.hasTGroup]). */
 	data class Observation(val epoch: Int, val values: Map<Int, String>, val tGroup: Boolean = false)
 
-	private val COLUMNS = linkedMapOf(
-		0 to "temperature",
-		1 to "dew_point_temperature",
-		2 to "relative_humidity",
-		3 to "sea_level_pressure",
-		4 to "wind_direction",
-		5 to "wind_speed")
-
-	private val CLOUD_CODES = mapOf("CLR" to 0, "SKC" to 0, "FEW" to 2, "SCT" to 4, "BKN" to 6, "OVC" to 10, "VV" to 10)
-
-	private val NUMBER = Regex("""-?\d+(\.\d+)?""")
+	/** The channels whose GHCNh column's quality code is honored, by column name. */
+	private val QUALITY_CHECKED = linkedMapOf(
+		Metar.TEMPERATURE to "temperature",
+		Metar.DEW_POINT to "dew_point_temperature",
+		Metar.RELATIVE_HUMIDITY to "relative_humidity",
+		Metar.PRESSURE to "sea_level_pressure",
+		Metar.WIND_DIRECTION to "wind_direction",
+		Metar.WIND_SPEED to "wind_speed")
 
 	fun stationId(entry: Icao): String = "USW000" + entry.usafWban.substringAfter('-')
 
@@ -114,36 +117,28 @@ object Ghcnh
 	fun goodQuality(code: String): Boolean =
 		code.isEmpty() || code !in setOf("2", "3", "6", "7") && !(code.length == 1 && code[0] in 'a'..'z')
 
-	/** The highest cover among sky_cover_summation values like "SCT:04;", coded as Metar.parse
-	 *  codes it, or null when none is given. */
-	fun cloudCode(layers: List<String>): Int? =
-		layers.mapNotNull { CLOUD_CODES[it.substringBefore(':').trim()] }.maxOrNull()
-
 	fun parseEpoch(date: String): Int {
 		val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss")
 		f.timeZone = TimeZone.getTimeZone("UTC")
 		return (f.parse(date).time / 1000).toInt()
 	}
 
-	/** One PSV row to an observation, or null when it is not a METAR. `col` gives a column's index
-	 *  by name (from the header line). */
+	/** One PSV row to an observation, or null when it is not a METAR or its `REM` has no values:
+	 *  Metar.parse of the raw METAR, less what GHCNh's checks failed (see the header). `col` gives
+	 *  a column's index by name (from the header line). */
 	fun parseRow(fields: List<String>, col: Map<String, Int>): Observation? {
 		fun get(name: String) = col[name]?.let { fields.getOrNull(it) } ?: ""
 		if (get("temperature_Report_Type") != "FM15") return null
 
-		val values = sortedMapOf<Int, String>()
-		for ((channel, name) in COLUMNS) {
-			val v = get(name)
-			if (!NUMBER.matches(v) || get("${name}_Report_Type") != "FM15" || !goodQuality(get("${name}_Quality_Code"))) continue
-			if (channel == 4 && v == "999") continue
-			values[channel] = v
-		}
-		val layers = (1..4).map { "sky_cover_summation_$it" }
-			.filter { get("${it}_Report_Type") == "FM15" }
-			.map { get(it) }.filter { it.isNotEmpty() }
-		cloudCode(layers)?.let { values[Metar.CLOUDS] = it.toString() }
+		val raw = get("REM")
+		val values = Metar.parse(raw).toSortedMap()
+		val failed = QUALITY_CHECKED.filter { (_, name) ->
+			get("${name}_Report_Type") == "FM15" && !goodQuality(get("${name}_Quality_Code"))
+		}.keys
+		values -= failed
+		if (Metar.TEMPERATURE in failed || Metar.DEW_POINT in failed) values -= Metar.RELATIVE_HUMIDITY
 
-		return if (values.isEmpty()) null else Observation(parseEpoch(get("DATE")), values, Metar.hasTGroup(get("REM")))
+		return if (values.isEmpty()) null else Observation(parseEpoch(get("DATE")), values, Metar.hasTGroup(raw))
 	}
 
 	/** Every METAR in a (gzipped) PSV file, in time order, one per epoch. */
@@ -159,17 +154,10 @@ object Ghcnh
 		return byEpoch.values.toList()
 	}
 
-	/** Stations with a second instrument's METARs at a fixed minute next to their own, by the own
-	 *  METAR's minute (see the header: KCYS :53 and :55). */
-	val OWN_MINUTE = mapOf("kcys" to 53)
-
-	/** One METAR per clock hour (UTC): the one at `ownMinute` when the hour has it, else the hour's
-	 *  latest with a T group, else the hour's latest (see the header for why). Input sorted, output
-	 *  too. */
-	fun hourly(observations: List<Observation>, ownMinute: Int? = null): List<Observation> =
-		observations.groupBy { it.epoch / 3600 }.values.map { h ->
-			ownMinute?.let { m -> h.lastOrNull { it.epoch / 60 % 60 == m } } ?: h.lastOrNull { it.tGroup } ?: h.last()
-		}.sortedBy { it.epoch }
+	/** One METAR per clock hour (UTC) of `station`'s observations, by [Metar.hourly] (the rule both
+	 *  writers share; the header has why). Output sorted. */
+	fun hourly(observations: List<Observation>, station: String): List<Observation> =
+		Metar.hourly(observations, station, { it.epoch }, { it.tGroup })
 
 	/** Sorted epochs as runs of neighbors at most `maxStep` apart, each the range from its first
 	 *  epoch to its last (a lone epoch is a run of its own). */
@@ -273,7 +261,7 @@ object Ghcnh
 				}
 
 				val all = readFile(file)
-				val observations = hourly(all, OWN_MINUTE[prefix])
+				val observations = hourly(all, prefix)
 				if (observations.isEmpty()) {
 					println("$tag: no METAR, nothing replaced")
 					continue
