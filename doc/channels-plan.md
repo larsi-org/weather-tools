@@ -3,8 +3,9 @@
 Status (2026-11-29): `Metar.kt` parses all 11 channels and decides which reports are kept, with
 tests (sections 3 and 4 have the checks against 2026 and AWC), `Ghcnh.kt` reads every channel from
 the `REM` METAR with it, and the tools write the new table `weather_log` by default, or the
-`--table` given (section 5). Not done yet: the rebuild, the site, the CYD (whose port also needs
-the SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
+`--table` given. `weather_log` is loaded with 2026 and compared with `log` (section 5, steps 1-4
+done). Not done yet: the site's changes, the switch (step 5), the CYD (whose port also needs the
+SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
 they write `weather_log`, with clouds on channel 8.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
@@ -214,8 +215,28 @@ fill) names another table. Every prod statement is shown to Lars first.
    runs only replace their own hours).
 3. `aviationweather.jar fill --days 30` (into `weather_log`): the hours after GHCNh's last. Run it
    from the build's jar, not the deployed one, which still writes `log`.
-4. Compare `weather_log` with `log` over 2026: channels 0-5 equal (but for the differences of
-   section 3), 8 equal to the old 6, row counts per channel, size.
+4. `OPTIMIZE TABLE weather_log;`, then compare `weather_log` with `log` over 2026: channels 0-5
+   equal (but for the differences of section 3), 8 equal to the old 6, row counts per channel,
+   size.
+   Done 2026-11-29 (steps 1-4): the load wrote 20,733,117 values (2,317,462 METARs, 12 minutes),
+   the fill 48,671 METARs (Nov 4 05:00, Nov 9-12, Nov 26 16:00 on; 869 requests, 16 minutes);
+   21,166,244 rows, data 0.25 GB, index 0.69 GB (`log`: 33.1 million, 1.09 GB, 2025 and 2026).
+   Against `log`, 2026-01-01 to 11-30 02:00 UTC, per channel `weather_log` / `log` / equal where
+   both have the hour:
+
+   | Channel | `weather_log` | `log` | Equal |
+   |---|---|---|---|
+   | 0 temperature | 2,364,053 | 2,364,103 | 2,354,607 of 2,354,834 |
+   | 1 dew point | 2,363,790 | 2,363,798 | 2,354,479 of 2,354,535 |
+   | 2 humidity | 2,363,382 | 2,363,393 | 2,214,326 of 2,354,128 (NOAA's formula) |
+   | 3 pressure | 2,256,068 | 2,247,213 | 2,247,050 of 2,247,080 |
+   | 4 wind direction | 1,910,279 | 2,168,491 (calm as 0) | 1,903,489 of 1,903,492 |
+   | 5 wind speed | 2,351,404 | 2,351,550 | 2,325,290 of 2,342,364, all but 5 within 0.1 |
+   | 8 clouds (old 6) | 2,358,532 | 2,089,081 | 2,078,634 of 2,080,008 |
+   | 6 rain, 7 gust, 9 present weather, 10 visibility | 2,246,400, 355,689, 234,420, 2,359,530 | - | - |
+
+   Station-hours 2,365,836 and 2,365,866, 2,356,601 at the same minute: the 9,235 others are
+   hours where `log` kept a SPECI that GHCNh labels FM15 (section 3).
 5. The switch, in one go:
    1. Pause the aviationweather and aviationweather-fill Jenkins jobs.
    2. Deploy the jars (aviationweather, ghcnh, zeus: all on `weather_log` and channels 0-10).
