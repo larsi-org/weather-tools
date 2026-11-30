@@ -190,7 +190,8 @@ The site's changes, on the html repo's branch `weather-log` (44baf9aa, tested on
   columns 0-10.
 - `api/weather/graphs.php`: temperature, humidity, pressure, wind speed with gust (5, 7), wind
   direction, rain (`rainfallIn`, 6), clouds (8), visibility (`visibilityMi`, 10). Present weather
-  (9) has no chart, the sensor table lists it; an icon is for later.
+  (9) has no chart, the sensor table lists it. The map (`weather/index.php`, Comfort tab) shows it
+  as an icon per station since 2026-11-30, the same groups as the CYD.
 - `weather/report.php`: rain is summed per hour and day (`bucketSeries`' new `sumSensors`, in
   `lib/larsi.org/data/bucket-series.js`) and its chart scales to the data; the gust line breaks in
   hours without a gust.
