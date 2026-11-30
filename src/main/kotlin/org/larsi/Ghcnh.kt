@@ -19,7 +19,7 @@ import org.larsi.util.WeatherToolsConfig
 
 /**
  * Archived hourly observations from NOAA's GHCNh (Global Historical Climatology Network hourly),
- * the successor of ISD, loaded into `log`: one METAR per station and clock hour, the same series
+ * the successor of ISD, loaded into `weather_log`: one METAR per station and clock hour, the same series
  * AviationWeather stores live and fills from AWC.
  *
  *   java -jar ghcnh.jar download <year | from-to> [prefix ...]
@@ -55,7 +55,7 @@ import org.larsi.util.WeatherToolsConfig
  * calm wind (268,812 hours; Metar.parse leaves it out), no clouds in 282,709 clear or obscured
  * hours, a relative humidity 1 higher in 144,521 hours, wind speeds rounded two ways (GHCNh mixes
  * two source streams that convert differently), and 6-hour totals as rain in some hours (see
- * doc/channels-plan.md). What the columns add is NOAA's quality check: a value of channels 0-5 is
+ * doc/metar-values.md section 5). What the columns add is NOAA's quality check: a value of channels 0-5 is
  * dropped when GHCNh's check failed its column (QUALITY_CHECKED; a letter code a-z or a legacy 2,
  * 3, 6 or 7, suspect or erroneous; about 3,300 values in 2026, mostly temperature and dew point),
  * and the relative humidity with a failed temperature or dew point. The other columns had no
@@ -87,7 +87,8 @@ import org.larsi.util.WeatherToolsConfig
  * - 175,587 hours (3.6%) have no METAR with a T group in the REM column at all, mostly at a few
  *   stations whose raw METARs rarely carry one (KANE, KIWA, KUNV, KOUN, 8,500 to 14,800 hours
  *   each). They keep the hour's latest.
- * The rule is Metar.hourly, which AviationWeather uses too, so the archive and the live series agree.
+ * The rule is Metar.hourly, which AviationWeather uses too, so the archive and the live series agree
+ * (doc/hourly-metars.md).
  */
 object Ghcnh
 {

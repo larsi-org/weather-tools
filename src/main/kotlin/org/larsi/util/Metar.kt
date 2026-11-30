@@ -1,8 +1,10 @@
 package org.larsi.util
 
 /**
- * The one METAR reader of both writers: a METAR's text to the values `log` stores ([parse]), and
- * which METAR of an hour is stored ([hourly]). AviationWeather reads AWC's `rawOb`, Ghcnh the
+ * The one METAR reader of both writers, in two independent parts: which reports of a station are
+ * kept, one routine METAR per clock hour ([firstReport], [reportEpoch], [hourly];
+ * doc/hourly-metars.md), and a METAR's text to the values `weather_log` stores ([parse];
+ * doc/metar-values.md). Both need only the raw text. AviationWeather reads AWC's `rawOb`, Ghcnh the
  * METAR in GHCNh's `REM` column, so the archive and the live series agree by construction. Both
  * take the raw text as it comes: [firstReport] cuts it to the one report (GHCNh's `MET081`
  * prefix, a bulletin or a second METAR appended). A leading report type ("METAR KROC ...", as AWC
@@ -10,7 +12,7 @@ package org.larsi.util
  */
 object Metar
 {
-	/** The channels of `log` (see doc/channels-plan.md). 0-7 are what a hobby weather station can
+	/** The channels of `weather_log` (see doc/metar-values.md). 0-7 are what a hobby weather station can
 	 *  measure too, and larsi-sensors uses the same ids for them; 8-10 only come from a METAR. */
 	const val TEMPERATURE = 0
 	const val DEW_POINT = 1
@@ -111,7 +113,7 @@ object Metar
 	 *  AWC has only the :53 one (see Ghcnh's header). */
 	val OWN_MINUTE = mapOf("kcys" to 53)
 
-	/** Which of one station's reports `log` stores: one routine METAR per clock hour (UTC). Both
+	/** Which of one station's reports `weather_log` stores: one routine METAR per clock hour (UTC). Both
 	 *  writers hand over every report they have, with its raw text (`raw`), and keep what this
 	 *  returns, so what is kept and what is left out is decided here only:
 	 *  1. Specials are left out: a report whose text says SPECI ([isSpecial]; AWC's `rawOb` starts

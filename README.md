@@ -15,8 +15,7 @@ each:
   METARs, and a catch-up that fills everything after each station's last reading, up to 30 days back, after a
   missed run (`java -jar aviationweather.jar [--dry-run]`; its header comment is the reference).
   `fill --days 30` finds and fills holes before the last reading too (meant as a daily job).
-  [`doc/awc-hourly-metars.md`](doc/awc-hourly-metars.md) is a guide for writing another client
-  for the same hourly series: AWC's API, the METAR parsing, which METAR an hour keeps and why.
+  Both writers read a METAR with `util/Metar.kt` (see [METARs](#metars) below).
 - **`NDFD2.kt`** — supplements measured observations with
   [NOAA NDFD](https://graphical.weather.gov/) forecast data via SOAP. Written but currently
   unsupported: the site's display layer (`larsi-org/html`'s `api/weather/sensors.php`,
@@ -38,19 +37,35 @@ each:
 - **`util/`** — shared helpers: config loading, a JDBC connection/query helper, and
   push-notification alerting.
 
-## Sensor IDs
+## METARs
 
-Each stored quantity is identified by a numeric sensor ID:
+`util/Metar.kt` does two separate jobs for both writers, each with its own guide:
 
-| Quantity | Measured (AviationWeather/Ghcnh) |
-|---|---|
-| Temperature | 0 |
-| Dew Point | 1 |
-| Humidity | 2 |
-| Sea Level Pressure | 3 |
-| Wind Direction | 4 |
-| Wind Speed | 5 |
-| Clouds | 6 |
+- **Which reports to keep** - [`doc/hourly-metars.md`](doc/hourly-metars.md): one routine METAR
+  per station and UTC clock hour out of AWC's API or NOAA's GHCNh archive (the first report of the
+  raw text, the text's own time, specials left out, the hour's pick), when an hour is final, and
+  what was measured to get there. It needs only the raw text.
+- **How to read a report** - [`doc/metar-values.md`](doc/metar-values.md): one METAR's raw text to
+  the channels below, rule by rule, with what a missing value means and how it compares with
+  NOAA's own columns.
+
+## Channels
+
+Each stored quantity is a numbered channel (the `channel` column of `weather_log`):
+
+| id | Channel | Unit |
+|---|---|---|
+| 0 | Temperature | C |
+| 1 | Dew Point | C |
+| 2 | Relative Humidity | % |
+| 3 | Sea Level Pressure | hPa |
+| 4 | Wind Direction | degrees |
+| 5 | Wind Speed | m/s |
+| 6 | Rain Fall (since the previous routine report) | mm |
+| 7 | Wind Gust | m/s |
+| 8 | Clouds (total cover) | tenths of the sky |
+| 9 | Present Weather | WMO 4677 code |
+| 10 | Visibility | km |
 
 NDFD2 would write predicted IDs at `measured + 16` (no pressure counterpart, since NDFD doesn't
 forecast it) -- see the NDFD2 note above; currently unsupported, so these IDs aren't in live use.

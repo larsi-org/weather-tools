@@ -42,79 +42,16 @@ table swap (section 5).
 
 ## 2. What each new channel means
 
-Each definition is written so that any client reading the same METAR gets the same value. The
-METAR rules hold for both writers; section 3 says where GHCNh's own columns are used.
+The definitions, for every channel and with the rules for missing values, are in
+[`metar-values.md`](metar-values.md); which METAR of an hour is read, in
+[`hourly-metars.md`](hourly-metars.md). For a `larsi-sensors` station the same ids mean the same
+quantities:
 
-### 6 - Rain Fall (mm)
-
-The rain since the previous reading. For a METAR that is the `Prrrr` remark group: hundredths of
-an inch since the last routine METAR, converted to mm and rounded to tenths (`P0006` = 1.5,
-`P0002` = 0.5, as GHCNh has them).
-
-- `P0000` (a trace) is 0.0.
-- A station with a rain gauge (`AO2` in the remarks) and no `P` group had no rain: 0.0. Without
-  this, a graph could not tell a dry hour from a missing one.
-- `PNO` (gauge out of service), and stations without a gauge (`AO1`, or no `AOx` at all), store no
-  value.
-- The 3-, 6- and 24-hour groups (`6RRRR`, `7RRRR`) are not stored: they are sums of the hourly
-  values.
-
-For a `larsi-sensors` station, the same definition means the rain since its previous logged
-reading, not a running gauge total. thecoop's channel 6 (quiet since 2012) is a running total
-(180 to 216 mm in its last month); a future sensor-node rain gauge logs per interval.
-
-Since a reading is the rain over its interval, hourly and daily buckets sum it rather than average
-it (section 5).
-
-### 7 - Wind Gust (m/s)
-
-The `G` part of the wind group (`21017G39KT`), converted and rounded like wind speed (channel 5).
-No `G` stores no value: a METAR reports a gust only when the wind varies by 10 knots or more
-between peaks and lulls, so its absence means no significant gusts. A hobby station logs its peak
-gust every interval instead; same quantity, the peak speed, and the same channel.
-
-`PK WND` (the peak wind of the hour, in the remarks) is not stored.
-
-### 8 - Clouds (10th)
-
-Unchanged, only the id: the most covered layer, 0 clear, 2 few, 4 scattered, 6 broken,
-10 overcast or sky obscured; no value without a cloud group.
-
-### 9 - Present Weather (WMO 4677 code)
-
-The METAR's present weather groups (up to 3, after visibility: `-RA BR`, `+TSRA`, `FZRA`,
-`-SHSN`, `VCTS`) as one WMO code table 4677 number, 0-99. Table 4677 says to report the highest
-applicable code (17, thunderstorm without precipitation, ranks above 20-49), so the highest code of
-the groups is stored: `-RA BR` is 61 (light rain), not 10 (mist). Higher numbers are roughly more
-severe weather, which makes the channel usable as a filter.
-
-Where NOAA's GHCNh columns `pres_wx_MW1-3` give a code for a group, the mapping takes the code
-NOAA gives most; the rest follows the table. NOAA takes the continuous codes since a METAR does
-not say intermittent: `-RA` 61, `RA` 63, `+RA` 65, `-SN` 71, `-DZ` 51, `TS` 17, `BR` 10, `FU` 04.
-The full table is in `Metar.weatherCode`'s comment. One exception: a thunderstorm with hail is 96,
-where NOAA gives 89 (hail showers) next to 17, which would rank it below a thunderstorm with rain.
-`UP` (unknown precipitation, automated stations) has no code in table 4677 and stores nothing,
-except with `TS` (95). Not to be mixed up with the `pres_wx_AW` columns, which are table 4680
-(automatic stations: 61 light rain, 62 moderate, fog 30-35).
-
-NOAA's columns are not a source: they are filled for only part of the METARs (of 14,602 METARs
-with `-SN` in 2026, 1,728 have a code), and they also code weather the remarks report in the
-distance (`SHRA DSNT W` as 81, `FU DSNT N` as 04). Channel 9 is the weather at the station, from
-the body only.
-
-A METAR without present weather stores no value, so the channel is sparse (kroc 2026: 584 of 7,672
-hours). An hour with other channels but no channel 9 had no significant weather.
-
-A weather icon (sunny, cloudy, rain, snow, ice, thunder, fog) is a display rule over channels 8
-and 9 and the sun's altitude, not stored data. "Icy" is `FZRA`, `FZDZ`, `PL` or `FZFG`
-(66-67, 56-57, 79, 48-49), or precipitation with channel 0 at or below 0 C.
-
-### 10 - Visibility (km)
-
-The body's prevailing visibility, in statute miles (`10SM`, `1 1/2SM`, `M1/4SM`), converted to km
-and rounded to hundredths (`10SM` = 16.09, `1/2SM` = 0.80); `M1/4SM` (less than) and `P6SM` (more
-than) give their bound, meters (outside the US) are read too (`9999` = 10.00). US METARs cap it
-at 10 SM, so it is at the cap most hours; the interesting values are fog, heavy snow and smoke.
+- 6 rain is the rain since its previous logged reading, not a running gauge total. thecoop's
+  channel 6 (quiet since 2012) is a running total (180 to 216 mm in its last month); a future
+  sensor-node rain gauge logs per interval. Hourly and daily buckets sum it rather than average it.
+- 7 gust is the peak speed of the interval, which a hobby station logs every interval where a
+  METAR reports one only when the wind varies by 10 knots or more.
 
 ## 3. The writers
 
@@ -166,8 +103,8 @@ group, else the latest; METARs only, no SPECIs). The new channels come from the 
 - **The other repo's reader** (cyd-station's `Metar.cpp`, the board's own METAR parser) follows
   the same rules and test vectors, after the site (section 5).
 
-`doc/awc-hourly-metars.md` and `README.md`'s channel table describe the new channels when they
-ship.
+`doc/hourly-metars.md` (which reports are kept), `doc/metar-values.md` (the values) and
+`README.md`'s channel table describe the shipped state.
 
 ## 4. Checks before the load
 
@@ -175,22 +112,7 @@ ship.
 - `Metar.kt` against GHCNh's columns on every FM15 METAR of 2026, all 304 stations (2,390,773;
   done 2026-11-29):
 
-  | Channel | Equal | Within 0.1 (the other stream's rounding) | Different | Only `Metar.kt` | Only GHCNh |
-  |---|---|---|---|---|---|
-  | 6 rain | 286,314 | 16,810 | 7,991 | 1,959,302 | 1,827 |
-  | 7 gust | 323,735 | 39,142 | 0 | 18 | 40 |
-  | 9 present weather | 141,816 | - | 738 | 121,675 | 8,424 |
-  | 10 visibility | 1,765,973 | 617,038 | 1,367 | 128 | 42 |
-
-  - Rain: every difference is an hour without a `P` group where GHCNh has a 6-hour total;
-    "only `Metar.kt`" is the 0.0 of dry hours at a gauge; "only GHCNh" is 0.0 at stations
-    without `AO2` or with `PNO`.
-  - Gust: "only `Metar.kt`" and "only GHCNh" are typos (`G250KT`, a gust below the wind speed,
-    `21014G17` without `KT`); `Metar.kt` leaves out a gust not above the speed or above 150 kt.
-  - Present weather: "only GHCNh" is weather from the remarks (`SHRA DSNT W`), "only `Metar.kt`"
-    the METARs NOAA left uncoded; most differences are NOAA's remarks codes too (`TS ... SHRA VC`
-    as 81) and `BR FU` (10 here, the higher code, 04 at NOAA).
-  - Visibility: 1,357 of the differences are NOAA's `M1/4SM` as 6.44 km.
+  The table and what the differences are: [`metar-values.md`](metar-values.md) section 5.
 - AviationWeather against the GHCNh load for the 30 days both cover: every channel equal per
   station-hour (the same kind of check as cyd-station's C++ parser against larsi.org: 412 hours,
   0 differences, 2026-11-29).

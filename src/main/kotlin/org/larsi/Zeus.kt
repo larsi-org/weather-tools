@@ -176,7 +176,7 @@ object Zeus
 			// zeus_minutes/zeus_successful, keyed by prefix (log.station and location.prefix are
 			// both lowercase, so this matches `stats` below directly, no case conversion) -- only
 			// stations with zeus_minutes > 0 are monitored at all; joined against `stats` below
-			// rather than checked in its own loop, since a station absent from `log` has nothing
+			// rather than checked in its own loop, since a station absent from the log table has nothing
 			// to update or check this run anyway.
 			val zeusConfigSQL = """
 				SELECT `prefix`, `zeus_minutes`, `zeus_successful`
