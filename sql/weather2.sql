@@ -1,6 +1,7 @@
 -- Table creation for the larsi-weather2 schema (prospective successor to larsi-weather).
 -- Originally generated 2026-07-13:
---   - `log`: single shared multi-tenant table for all stations, generated via
+--   - `weather_log`: single shared multi-tenant table for all stations (replaced `log`
+--     2026-11-30, same columns, a unique key instead of the value-covering one), first generated via
 --     org.larsi.dev.CreateDB.table() (uncomment `table();` in its main(), `mvn compile`,
 --     run `org.larsi.dev.CreateDB`, then re-comment) — the station enum was originally derived
 --     from util/Icao.kt's registered station list; as of the 2026-08-24 rename below it's
@@ -13,17 +14,17 @@
 --     SQL needed. Row data generated via org.larsi.dev.CreateDB.location() the same way as
 --     `table()` above; `prefix` values are intentionally lowercase, matching production's
 --     convention (code always uppercases whatever it reads back before matching it against
---     `log.prefix`'s enum, so the stored case doesn't affect querying).
+--     `weather_log.prefix`'s enum, so the stored case doesn't affect querying).
 -- Run against the larsi-weather2 database (empty, created 2026-07-13 on the production server).
 --
--- WARNING (as of 2026-07-14): larsi-weather2.log holds live production data (AviationWeather
--- since 2026-11-27, GeoNames2 before). Since 2026-07-14, `log`
+-- WARNING: larsi-weather2.weather_log holds live production data (AviationWeather and GHCNh,
+-- 2026 onward). `weather_log`
 -- and `location`'s DROP TABLE IF EXISTS statements below are destructive if this file is ever
 -- re-run in full; extract only the section you actually need to (re-)run.
 --
 -- NOTE (2026-08-24): this file no longer has a `sensor` table section -- that table was dropped
 -- from the live database (weather/json/sensors.php now hardcodes sensor metadata in PHP instead,
--- since it's static/shared across all stations, unlike larsi-sensors' per-device model). `log`'s
+-- since it's static/shared across all stations, unlike larsi-sensors' per-device model). `log`'s (now `weather_log`'s)
 -- `station`/`sensor_id` columns were renamed to `prefix`/`channel` and lowercased, and
 -- `location`'s columns were lowercased, to match the live schema -- see each section below.
 
@@ -33,13 +34,13 @@
 -- copied verbatim from the live table (SHOW CREATE TABLE) rather than regenerated via
 -- util/Icao.kt, so this reflects whatever stations were registered as of that date --
 -- diff against a fresh SHOW CREATE TABLE before relying on the roster being current.
-DROP TABLE IF EXISTS `log`;
-CREATE TABLE `log` (
+DROP TABLE IF EXISTS `weather_log`;
+CREATE TABLE `weather_log` (
   `epoch` int(10) unsigned NOT NULL,
   `prefix` enum('kabi','kabq','kabr','kack','kacy','kadm','kaff','kags','kahn','kako','kakq','kalb','kalo','kama','kane','kanj','kapa','kapn','kasd','kase','kast','katl','kaug','kaus','kavl','kawm','kaxn','kbdr','kbed','kbfi','kbgm','kbgr','kbhm','kbis','kbjc','kbkf','kblv','kbna','kboi','kbos','kbrd','kbro','kbtr','kbtv','kbuf','kbwg','kbwi','kbzn','kcae','kcag','kcar','kcdc','kcds','kcha','kchs','kcid','kckb','kcle','kcll','kclt','kcmh','kcod','kcoe','kcos','kcou','kcrg','kcrp','kctb','kcvg','kcvs','kcys','kdab','kdal','kday','kdbq','kdca','kddc','kdec','kden','kdet','kdfw','kdlh','kdls','kdpg','kdra','kdro','kdrt','kdsm','kdtw','kdvn','kdvt','keau','kedw','keet','kekn','keko','kelm','kelp','kely','kend','kenv','keri','keug','kevv','kewr','keyw','kfar','kfat','kfay','kfdr','kffc','kflg','kfnt','kfsd','kfsm','kftw','kfty','kfwa','kfyv','kgck','kgcn','kgeg','kgfk','kggg','kggw','kgjt','kgld','kglr','kgmu','kgnv','kgrb','kgrk','kgrr','kgso','kgsp','kgtf','kgwo','kgxy','kgyy','khfd','khib','khln','khmn','khou','khqm','khse','khsv','khts','khul','khvr','khys','kiad','kiag','kiah','kict','kilg','kilm','kiln','kind','kinl','kint','kinw','kisp','kith','kiwa','kjan','kjax','kjfk','kjkl','klaa','klaf','klam','klan','klas','klax','klbb','klbf','klbl','klch','klex','klga','klic','klit','klnk','klot','klou','klrd','klrf','kluk','klvs','kmaf','kmci','kmcn','kmco','kmdw','kmem','kmfr','kmgm','kmgw','kmhk','kmia','kmkc','kmke','kmkg','kmlb','kmls','kmob','kmpv','kmrb','kmry','kmsn','kmso','kmsp','kmsy','kmwl','knew','knid','knkt','knkx','knqa','koak','koff','kogd','kokc','koma','kont','kopf','kord','korf','koun','kpah','kpbi','kpdt','kpdx','kpga','kphl','kphx','kpia','kpih','kpir','kpit','kpkd','kpna','kpne','kpoe','kpou','kprc','kpsp','kptk','kpub','kpvd','kpwm','krap','krdd','krdu','krfd','kric','kriw','krno','kroa','kroc','krow','ksac','ksaf','ksan','ksat','ksav','ksbn','ksby','ksea','ksfo','ksgf','kshr','kshv','ksjt','kslc','ksle','ksmp','ksps','kstc','kstj','kstl','kstp','ksus','ksux','ksyr','ktlh','ktop','ktpa','ktph','ktri','ktul','ktup','ktus','ktyr','ktys','kuil','kunv','kvbg','kvrb','kvtn','kwal','kwmc','kykm') NOT NULL,
   `channel` tinyint(3) unsigned NOT NULL,
   `value` float NOT NULL,
-  KEY `idx_station_sensor_epoch` (`prefix`,`channel`,`epoch`,`value`),
+  UNIQUE KEY `uniq_station_sensor_epoch` (`prefix`,`channel`,`epoch`),
   KEY `idx_station_epoch` (`prefix`,`epoch`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_general_ci;
 
