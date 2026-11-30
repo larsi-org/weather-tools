@@ -3,9 +3,9 @@
 Status (2026-11-29): `Metar.kt` parses all 11 channels and decides which reports are kept, with
 tests (sections 3 and 4 have the checks against 2026 and AWC), `Ghcnh.kt` reads every channel from
 the `REM` METAR with it, and the tools write the new table `weather_log` by default, or the
-`--table` given. `weather_log` is loaded with 2026 and compared with `log` (section 5, steps 1-4
-done). Not done yet: the site's changes, the switch (step 5), the CYD (whose port also needs the
-SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
+`--table` given. Switched 2026-11-30 (section 5, steps 1-5 done): the site, the jars and the
+Jenkins jobs use `weather_log`; `log` is read by nothing and waits for step 6 (the drop). Not done
+yet: the drop, loading 2025, the CYD (whose port also needs the SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
 they write `weather_log`, with clouds on channel 8.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
@@ -248,6 +248,11 @@ fill) names another table. Every prod statement is shown to Lars first.
       load every weather page. `api/weather/history`'s cache file has a new name
       (`weather-log-history.csv`), so no answer of the old shape is served.
    5. Re-enable the jobs.
+   Done 2026-11-30 00:00 EST without pausing the jobs (Jenkins runs on the same machine): jars
+   copied in between the :45 and :15 runs (`.new` + `mv`, old ones kept as
+   `*.jar.2026-11-29-log.bak`), the catch-up as `aviationweather.jar fill --days 1` (304
+   requests, 296 METARs; the normal run's 90-request budget would have taken several runs), then
+   `zeus.jar` (so Zeus never saw `weather_log` behind), then the site (html `2f7e6fb5`, 11 files).
 6. After a few days without problems, `DROP TABLE log;`. A rollback before that: the jars before
    the switch and the site's previous commit, which read and write `log` (`fill` makes up the
    hours it missed).
