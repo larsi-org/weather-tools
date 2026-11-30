@@ -41,7 +41,7 @@ lcl()       { mariadb               -h localhost    -u "$DB_USER" "$@"; }
 log_tables() {
   case "$1" in
     larsi-sensors)  prod -N -e "SHOW TABLES LIKE '%\\_log'" "$1" ;;
-    larsi-weather2) prod -N -e "SHOW TABLES LIKE '%log'" "$1" ;;  # weather_log, and log until it is dropped
+    larsi-weather2) prod -N -e "SHOW TABLES LIKE '%log'" "$1" ;;  # weather_log
   esac
 }
 series_cols() { [ "$1" = larsi-weather2 ] && echo "prefix, channel" || echo "channel"; }
