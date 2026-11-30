@@ -94,7 +94,7 @@ object Ghcnh
 	private const val BASE = "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year"
 	private const val CHANNELS = Metar.CHANNELS
 	private const val INSERT_CHUNK = 2000 // observations per INSERT statement
-	const val LOAD_FROM = 2025
+	const val LOAD_FROM = 2026 // weather_log starts in 2026; 2025 is not loaded
 	/** Two METARs further apart than this (seconds) are in different runs: hourly ones are 3600
 	 *  apart, one missing hour makes 7200. */
 	const val MAX_STEP = 5400

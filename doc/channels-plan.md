@@ -5,7 +5,7 @@ tests (sections 3 and 4 have the checks against 2026 and AWC), `Ghcnh.kt` reads 
 the `REM` METAR with it, and the tools write the new table `weather_log` by default, or the
 `--table` given. Switched 2026-11-30 (section 5, steps 1-5 done): the site, the jars and the
 Jenkins jobs use `weather_log`; `log` is read by nothing and waits for step 6 (the drop). Not done
-yet: the drop, loading 2025, the CYD (whose port also needs the SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
+yet: the drop and the CYD (whose port also needs the SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
 they write `weather_log`, with clouds on channel 8.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
@@ -211,8 +211,8 @@ fill) names another table. Every prod statement is shown to Lars first.
 
 1. `CREATE TABLE weather_log LIKE log;` (the same columns, keys and engine).
 2. `ghcnh.jar download 2026`, then `ghcnh.jar load 2026` (into `weather_log`). 2026 only at first,
-   to see how big the table gets; the site then shows 2026 only, until `ghcnh.jar load 2025` (its
-   runs only replace their own hours).
+   to see how big the table gets. 2025 stays out (Lars, 2026-11-30: 21 million rows are enough), so
+   the site shows 2026 on.
 3. `aviationweather.jar fill --days 30` (into `weather_log`): the hours after GHCNh's last. Run it
    from the build's jar, not the deployed one, which still writes `log`.
 4. `OPTIMIZE TABLE weather_log;`, then compare `weather_log` with `log` over 2026: channels 0-5

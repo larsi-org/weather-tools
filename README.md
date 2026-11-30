@@ -28,7 +28,7 @@ each:
   Climatology Network hourly) station-year files and replaces each station's rows with the
   archived METARs wherever the file has them, so a live reading stays after the archive's last
   one and in the archive's own gaps (`java -jar ghcnh.jar download <year | from-to> [prefix ...]`, then
-  `java -jar ghcnh.jar load [--dry-run] [<year | from-to>] [prefix ...]`, 2025 to now by default;
+  `java -jar ghcnh.jar load [--dry-run] [<year | from-to>] [prefix ...]`, 2026 to now by default;
   its header comment is the reference).
 - **`Zeus.kt`** — a monitoring job that tracks data freshness for both `larsi-sensors` (per-device)
   and `larsi-weather2` (per-station), flagging anything that's stopped reporting, and separately
