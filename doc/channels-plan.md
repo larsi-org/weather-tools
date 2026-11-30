@@ -1,9 +1,10 @@
 # Plan: channels 6-10 (rain, gust, clouds, present weather, visibility)
 
-Status (2026-11-29): `Metar.kt` parses all 11 channels, with tests (section 4 has the check against
-all of 2026), `Ghcnh.kt` reads every channel from the `REM` METAR with it (section 3), and the tools
-write the new table `weather_log` by default, or the `--table` given (section 5). Not done yet: the
-rebuild, the site, the CYD. The jars must not be deployed before the switch (section 5, step 5):
+Status (2026-11-29): `Metar.kt` parses all 11 channels and decides which reports are kept, with
+tests (sections 3 and 4 have the checks against 2026 and AWC), `Ghcnh.kt` reads every channel from
+the `REM` METAR with it, and the tools write the new table `weather_log` by default, or the
+`--table` given (section 5). Not done yet: the rebuild, the site, the CYD (whose port also needs
+the SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
 they write `weather_log`, with clouds on channel 8.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
@@ -142,6 +143,25 @@ group, else the latest; METARs only, no SPECIs). The new channels come from the 
     stations' or hours' METARs appended (mostly military fields), whose remarks would overwrite the
     T, SLP and P groups. `parse` and `hasTGroup` call it, so a caller passes the raw text.
   - Every FM15 row of 2026 has METAR text but 17, and those are read too (`METAR COR KNKT ...`).
+- **What is kept is decided in `Metar.kt` only**, for both writers, which hand over every report
+  with its raw text:
+  - `Metar.hourly` leaves out specials: what the text calls SPECI (AWC's `rawOb` starts with its
+    type), and in an hour where a report has a sea level pressure (`SLPddd`), the reports without
+    one. NOAA labels many SPECIs FM15 (KABI 2026-11-15 23:55, a SPECI at AWC, is FM15 in GHCNh);
+    keeping them picked a SPECI over the hour's METAR, and since a SPECI's P group starts again
+    after the routine METAR, lost the hour's rain (2,895 hours of 2026; KDEN 2026-09-18 23:53
+    P0085, 23:59 P0000). Then, as before, KCYS's own minute, the latest with a T group, the
+    latest.
+  - `Metar.reportEpoch`: a report's time is its text's `ddhhmmZ`. AWC dates a late report by its
+    arrival (KAFF's METARs of 2026-11-08 came in on Nov 9, `obsTime` Nov 9), GHCNh's DATE matches
+    the text in every METAR of 2026.
+  - Checked against AWC's 30 days (all 304 stations, fetched 2026-11-29) where both cover an hour
+    (151,402 station-hours, 2026-10-30 to 11-24): the same report in 151,337, the old rule 150,402
+    (1,000 others); hours where GHCNh's pick has less rain than AWC's: 2, the old rule 288. The
+    rule changes one AWC pick (KSTL 2026-11-01: the :51 METAR with SLP over a :59 correction
+    without). The 65 left are mostly stations without SLP or remarks (KBJC, KANE, KOGD), where
+    GHCNh has a later report than AWC's last METAR and the text cannot tell. 23,889 hours only AWC
+    has are NOAA's Nov 9-12 outage; 631 only GHCNh has.
 - **The other repo's reader** (cyd-station's `Metar.cpp`, the board's own METAR parser) follows
   the same rules and test vectors, after the site (section 5).
 

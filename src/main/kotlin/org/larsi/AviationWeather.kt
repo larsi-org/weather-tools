@@ -52,8 +52,9 @@ import org.larsi.util.Ntfy
  *
  * Which METAR an hour keeps ([hourly], by [Metar.hourly], the rule Ghcnh uses too; Ghcnh's header has the
  * full counts, measured on the 2025-2026 archive of all 304 stations, 4.91 million station-hours):
- * - Only METARs (AWC's `metarType` METAR, GHCNh's FM15) are stored; SPECIs (special reports on a
- *   change in the weather) are left out.
+ * - Only METARs are stored; SPECIs (special reports on a change in the weather) are left out
+ *   ([Metar.hourly]: by the text, which at AWC starts with the type, and at GHCNh, which labels
+ *   many SPECIs routine, by the missing SLP group).
  * - Most stations send one routine METAR an hour at a fixed minute of their own, between :51 and
  *   :58: 274 of 304 at one minute in 99% of their hours. :53 is half of all readings, then :54, :51,
  *   :56, :55 and :52. So the stored times are each station's own minute, not hh:55, and are kept
@@ -107,7 +108,9 @@ object AviationWeather
 	/** Counts a run's requests against MAX_REQUESTS. */
 	class Budget(var left: Int = MAX_REQUESTS)
 
-	/** AWC's JSON answer as reports; an entry without station, time, type or text is skipped. */
+	/** AWC's JSON answer as reports; an entry without station, time, type or text is skipped. The
+	 *  epoch is the text's own time ([Metar.reportEpoch]), not AWC's `obsTime`, which is a day late
+	 *  for a report that arrived late. */
 	@JvmStatic
 	fun parseReports(body: String): List<Report> {
 		if (body.isBlank()) return emptyList()
@@ -117,23 +120,24 @@ object AviationWeather
 			val epoch = o.get("obsTime")?.takeIf { !it.isJsonNull }?.asInt ?: return@mapNotNull null
 			val type = o.get("metarType")?.takeIf { !it.isJsonNull }?.asString ?: return@mapNotNull null
 			val raw = o.get("rawOb")?.takeIf { !it.isJsonNull }?.asString ?: return@mapNotNull null
-			Report(icao, epoch, type, raw)
+			Report(icao, Metar.reportEpoch(raw, epoch), type, raw)
 		}
 	}
 
-	/** The METARs of `icao` after `after`, oldest first, one per epoch. */
+	/** The reports of `icao` after `after`, oldest first, one per epoch (a METAR before a SPECI of
+	 *  the same minute); [hourly] leaves out the SPECIs. */
 	@JvmStatic
-	fun newMetars(reports: List<Report>, icao: String, after: Int): List<Report> =
-		reports.filter { it.icao == icao && it.type == "METAR" && it.epoch > after }
-			.distinctBy { it.epoch }.sortedBy { it.epoch }
+	fun newReports(reports: List<Report>, icao: String, after: Int): List<Report> =
+		reports.filter { it.icao == icao && it.epoch > after }
+			.sortedWith(compareBy({ it.epoch }, { it.type != "METAR" })).distinctBy { it.epoch }
 
-	/** One METAR per clock hour (UTC) of one station's `metars`, by [Metar.hourly] (the rule both
-	 *  writers share), and only for hours over by `until` (null: every hour, an hour still running
-	 *  gives its pick so far). Output oldest first. */
+	/** One METAR per clock hour (UTC) of one station's reports, by [Metar.hourly] (the rule both
+	 *  writers share, which leaves out the SPECIs), and only for hours over by `until` (null: every
+	 *  hour, an hour still running gives its pick so far). Output oldest first. */
 	@JvmStatic
 	fun hourly(metars: List<Report>, until: Int? = null): List<Report> =
 		Metar.hourly(metars.filter { until == null || (it.epoch / 3600 + 1) * 3600 <= until },
-			metars.firstOrNull()?.icao ?: "", { it.epoch }, { Metar.hasTGroup(it.raw) })
+			metars.firstOrNull()?.icao ?: "", { it.epoch }, { it.raw })
 
 	/** The start of the clock hour (UTC) of `epoch`. */
 	fun hourStart(epoch: Int): Int = epoch / 3600 * 3600
@@ -252,7 +256,7 @@ object AviationWeather
 
 				/** The hourly picks of the station's METARs from the start of its last stored hour. */
 				fun picks(reports: List<Report>, prefix: String): List<Report> =
-					hourly(newMetars(reports, prefix.uppercase(), hourStart(last.getValue(prefix)) - 1))
+					hourly(newReports(reports, prefix.uppercase(), hourStart(last.getValue(prefix)) - 1))
 
 				fun store(prefix: String, picked: List<Report>, note: String) {
 					val header = number.getValue(prefix)
@@ -356,7 +360,7 @@ object AviationWeather
 			for ((i, prefix) in prefixes.withIndex()) {
 				val header = "${String.format("%4s", i + 1)} / ${String.format("%4s", prefixes.size)} - ${prefix.uppercase()}:"
 				try {
-					val metars = hourly(newMetars(between(prefix.uppercase(), from, to, now, budget, fetcher)!!, prefix.uppercase(), from - 1)
+					val metars = hourly(newReports(between(prefix.uppercase(), from, to, now, budget, fetcher)!!, prefix.uppercase(), from - 1)
 						.filter { it.epoch <= to }, minOf(to, now))
 					val stored = md.queryList("SELECT DISTINCT epoch FROM $table WHERE prefix='$prefix' AND channel IN ($CHANNELS) " +
 						"AND epoch BETWEEN ${hourStart(from)} AND ${hourStart(to) + 3599}") { it.getInt(1) }

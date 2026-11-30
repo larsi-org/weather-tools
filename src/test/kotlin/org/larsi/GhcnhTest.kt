@@ -154,14 +154,31 @@ class GhcnhTest
 	@Test
 	fun `hourly prefers the hour's latest METAR with a T group`() {
 		val h = 1_800_000_000 / 3600 * 3600
-		fun o(min: Int, t: Boolean, hour: Int = 0) = Ghcnh.Observation(h + hour * 3600 + min * 60, emptyMap(), t)
+		fun o(min: Int, t: Boolean, hour: Int = 0) = Ghcnh.Observation(h + hour * 3600 + min * 60, emptyMap(),
+			"KBLV 05${13 + hour}${"%02d".format(min)}Z 06008KT M04/M05 A3014 RMK AO2A SLP215" + if (t) " T10361049" else "")
 		val kblv = listOf(o(55, true), o(57, false), o(15, false, 1), o(35, false, 1), o(55, false, 1))
 		assertEquals(listOf(o(55, true), o(55, false, 1)), Ghcnh.hourly(kblv, "kblv"))   // no T group in the hour: the latest
 	}
 
 	@Test
-	fun `parseRow notes the T group of the raw METAR`() {
-		assertEquals(true, Ghcnh.parseRow(metar("REM" to "MET164 METAR KBLV 051355Z 06008KT M04/M05 A3014 RMK AO2A SLP215 T10361049 \$"), col)!!.tGroup)
-		assertEquals(false, Ghcnh.parseRow(metar("REM" to "MET126 METAR KBLV 051357Z 06011KT M04/M05 A3014 RMK AO2A SLP215 \$"), col)!!.tGroup)
+	fun `hourly leaves out the SPECIs GHCNh labels FM15`() {
+		// KABI 2026-11-15 and KDEN 2026-09-18: a SPECI after the routine METAR, no SLP group, a new P group
+		val h = 1_800_000_000 / 3600 * 3600
+		val metar = Ghcnh.Observation(h + 52 * 60, emptyMap(), "KABI 152352Z 02008KT 1 3/4SM BR BKN003 OVC007 09/09 A3023 RMK AO2 CIG 002V007 SLP232 T00940089 10128 20094 52010 \$")
+		val speci = Ghcnh.Observation(h + 55 * 60, emptyMap(), "KABI 152355Z 02008KT 2SM BR BKN005 OVC010 09/09 A3023 RMK AO2 T00940089 \$")
+		assertEquals(listOf(metar), Ghcnh.hourly(listOf(metar, speci), "kabi"))
+		val kden = listOf(
+			Ghcnh.Observation(h + 53 * 60, emptyMap(), "KDEN 182353Z 01007KT 10SM -TSRA SCT040 BKN070CB BKN130 17/13 A3017 RMK AO2 SLP155 P0085 60085 T01670128 10300 20156 53015 \$"),
+			Ghcnh.Observation(h + 59 * 60, emptyMap(), "KDEN 182359Z 36010KT 10SM -RA SCT045 BKN080 BKN130 17/14 A3016 RMK AO2 TSE57 P0000 T01670139 \$"))
+		assertEquals("21.6", Metar.parse(Ghcnh.hourly(kden, "kden").single().raw)[Metar.RAIN])
+		// a station without SLP: every report counts, the latest with a T group
+		val awos = listOf(Ghcnh.Observation(h + 15 * 60, emptyMap(), "KXYZ 151815Z AUTO 00000KT 10SM CLR 09/09 A3023 RMK AO2 T00940089"),
+			Ghcnh.Observation(h + 35 * 60, emptyMap(), "KXYZ 151835Z AUTO 00000KT 10SM CLR 09/09 A3023 RMK AO2 T00940089"))
+		assertEquals(listOf(awos[1]), Ghcnh.hourly(awos, "kxyz"))
+	}
+
+	@Test
+	fun `parseRow keeps the raw METAR for the hour's pick`() {
+		assertEquals(KROC, Ghcnh.parseRow(metar(), col)!!.raw)
 	}
 }

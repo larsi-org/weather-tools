@@ -265,13 +265,53 @@ class MetarTest
 	@Test
 	fun `hourly keeps the station's own minute, else the latest with a T group, else the latest`() {
 		val h = 1_800_000_000 / 3600 * 3600
-		data class R(val epoch: Int, val t: Boolean)
-		fun pick(station: String, vararg r: R) = Metar.hourly(r.toList(), station, { it.epoch }, { it.t }).map { (it.epoch - h) / 60 }
-		assertEquals(listOf(55, 60 + 55), pick("KLAM", R(h + 55 * 60, true), R(h + 15 * 60, true), R(h + 60 * 60 + 55 * 60, false), R(h + 60 * 60 + 35 * 60, false)))
-		assertEquals(listOf(55), pick("KBLV", R(h + 55 * 60, true), R(h + 57 * 60, false)))
-		assertEquals(listOf(53), pick("KCYS", R(h + 53 * 60, true), R(h + 55 * 60, true)))
-		assertEquals(listOf(53), pick("kcys", R(h + 53 * 60, true), R(h + 55 * 60, true)))
-		assertEquals(listOf(55), pick("KCYS", R(h + 55 * 60, true)))   // no :53 in the hour
+		data class R(val epoch: Int, val raw: String)
+		fun r(min: Int, t: Boolean, slp: Boolean = true, type: String = "METAR") =
+			R(h + min * 60, "$type KXYZ 01${"%04d".format(min / 60 * 100 + min % 60)}Z 24008KT 10SM 09/02 A3001 RMK AO2" +
+				(if (slp) " SLP160" else "") + (if (t) " T00941022" else ""))
+		fun pick(station: String, vararg r: R) = Metar.hourly(r.toList(), station, { it.epoch }, { it.raw }).map { (it.epoch - h) / 60 }
+		assertEquals(listOf(55, 60 + 55), pick("KLAM", r(55, true), r(15, true), r(60 + 55, false), r(60 + 35, false)))
+		assertEquals(listOf(55), pick("KBLV", r(55, true), r(57, false)))
+		assertEquals(listOf(53), pick("KCYS", r(53, true), r(55, true)))
+		assertEquals(listOf(53), pick("kcys", r(53, true), r(55, true)))
+		assertEquals(listOf(55), pick("KCYS", r(55, true)))   // no :53 in the hour
 		assertEquals(emptyList<Int>(), pick("KROC"))
+	}
+
+	@Test
+	fun `hourly leaves out SPECIs, by their type or a missing SLP group`() {
+		val h = 1_800_000_000 / 3600 * 3600
+		data class R(val epoch: Int, val raw: String)
+		fun pick(vararg r: R) = Metar.hourly(r.toList(), "KABI", { it.epoch }, { it.raw }).map { (it.epoch - h) / 60 }
+		val metar = R(h + 52 * 60, "KABI 152352Z 02008KT 1 3/4SM BR BKN003 OVC007 09/09 A3023 RMK AO2 SLP232 T00940089 \$")
+		val speci = R(h + 55 * 60, "SPECI KABI 152355Z 02008KT 2SM BR BKN005 OVC010 09/09 A3023 RMK AO2 SLP232 T00940089 \$")
+		val unlabeled = R(h + 56 * 60, "KABI 152356Z 02008KT 2SM BR BKN005 OVC010 09/09 A3023 RMK AO2 T00940089 \$")
+		val slpno = R(h + 57 * 60, "KABI 152357Z 02008KT 2SM BR BKN005 OVC010 09/09 A3023 RMK AO2 SLPNO T00940089 \$")
+		assertEquals(listOf(52), pick(metar, speci))       // SPECI by its type, even with SLP
+		assertEquals(listOf(52), pick(metar, unlabeled))   // no SLP where the hour has one
+		assertEquals(listOf(52), pick(metar, slpno))       // SLPNO is no sea level pressure
+		assertEquals(listOf(57), pick(unlabeled, slpno))   // no report of the hour has one: the latest
+		assertEquals(listOf(56), pick(unlabeled))          // no report of the hour has SLP: kept
+		assertEquals(emptyList<Int>(), pick(speci))        // SPECIs only: nothing
+		assertEquals(true, Metar.isSpecial("SPECI COR KABI 152355Z 02008KT RMK AO2"))
+		assertEquals(false, Metar.isSpecial("MET081METAR KABI 152352Z 02008KT RMK AO2 SLP232"))
+		assertEquals(true, Metar.hasSeaLevelPressure("MET081METAR KABI 152352Z 02008KT RMK AO2 SLP232="))
+		assertEquals(false, Metar.hasSeaLevelPressure("KABI 152352Z 02008KT RMK AO2 PRESRR"))
+		// the SLP of an appended second report is not this one's
+		assertEquals(false, Metar.hasSeaLevelPressure("KABI 152355Z 02008KT RMK AO2 METAR KABI 160052Z 02008KT RMK AO2 SLP232"))
+	}
+
+	@Test
+	fun `reportEpoch is the text's own time, in the month nearest the source's`() {
+		val nov9 = 1794254100      // 2026-11-09 19:55 UTC, AWC's obsTime of KAFF's late METAR
+		assertEquals(nov9 - 86400, Metar.reportEpoch("METAR KAFF 081955Z 20008KT 10SM CLR 17/M02 A3010 RMK AO2A", nov9))
+		assertEquals(nov9, Metar.reportEpoch("METAR KAFF 091955Z 20008KT 10SM CLR 17/M02 A3010 RMK AO2A", nov9))
+		val jan1 = 1798761600      // 2027-01-01 00:00 UTC: a report of Dec 31 23:54
+		assertEquals(jan1 - 360, Metar.reportEpoch("KROC 312354Z 24008KT RMK AO2", jan1 + 3600))
+		val nov30 = 1795996800     // 2026-11-30 00:00 UTC: a report of Dec 1 00:05, the month after
+		assertEquals(nov30 + 86400 + 300, Metar.reportEpoch("KROC 010005Z 24008KT RMK AO2", nov30 + 86000))
+		assertEquals(nov9, Metar.reportEpoch("KROC 241954Z 24008KT RMK AO2", nov9))   // 15 days away: a broken group
+		assertEquals(nov9, Metar.reportEpoch("KROC 092599Z 24008KT RMK AO2", nov9))   // no such time
+		assertEquals(nov9, Metar.reportEpoch("", nov9))
 	}
 }

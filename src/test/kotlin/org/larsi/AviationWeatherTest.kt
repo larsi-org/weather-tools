@@ -46,10 +46,22 @@ class AviationWeatherTest
 	}
 
 	@Test
-	fun `newMetars keeps the station's METARs after the last reading, oldest first, once each`() {
+	fun `newReports keeps the station's reports after the last reading, oldest first, once each`() {
 		val r = listOf(Report("KROC", 300, "METAR", "c"), Report("KROC", 200, "METAR", "b"), Report("KROC", 200, "METAR", "b2"),
-			Report("KROC", 250, "SPECI", "s"), Report("KROC", 100, "METAR", "a"), Report("KBUF", 300, "METAR", "x"))
-		assertEquals(listOf(200, 300), AviationWeather.newMetars(r, "KROC", 100).map { it.epoch })
+			Report("KROC", 250, "SPECI", "s"), Report("KROC", 100, "METAR", "a"), Report("KBUF", 300, "METAR", "x"),
+			Report("KROC", 400, "SPECI", "s4"), Report("KROC", 400, "METAR", "m4"))
+		assertEquals(listOf(200, 250, 300, 400), AviationWeather.newReports(r, "KROC", 100).map { it.epoch })
+		assertEquals("m4", AviationWeather.newReports(r, "KROC", 100).last().raw)   // a METAR before a SPECI of the same minute
+	}
+
+	@Test
+	fun `hourly leaves out AWC's SPECIs`() {
+		val h = 1_800_000_000 / 3600 * 3600
+		val m = listOf(
+			Report("KABI", h + 52 * 60, "METAR", "METAR KABI 152352Z 02008KT 1 3/4SM BR BKN003 OVC007 09/09 A3023 RMK AO2 CIG 002V007 SLP232 T00940089 10128 20094 52010 \$"),
+			Report("KABI", h + 55 * 60, "SPECI", "SPECI KABI 152355Z 02008KT 2SM BR BKN005 OVC010 09/09 A3023 RMK AO2 T00940089 \$"),
+			Report("KABI", h + 3600 + 10 * 60, "SPECI", "SPECI KABI 160010Z 02008KT 2SM BR BKN005 OVC010 09/09 A3023 RMK AO2 T00940089 \$"))
+		assertEquals(listOf(h + 52 * 60), AviationWeather.hourly(m).map { it.epoch })   // an hour of SPECIs only stores nothing
 	}
 
 	@Test
@@ -60,7 +72,7 @@ class AviationWeatherTest
 		assertEquals(1, awc.requests.size)
 		assertEquals(11, awc.requests[0].second)   // 10 hours, plus one
 		assertEquals(null, awc.requests[0].third)
-		assertEquals(10, AviationWeather.newMetars(r, "KROC", now - 10 * 3600).size)
+		assertEquals(10, AviationWeather.hourly(AviationWeather.newReports(r, "KROC", now - 10 * 3600)).size)
 		assertEquals(9, budget.left)
 	}
 
@@ -71,7 +83,7 @@ class AviationWeatherTest
 		val last = now - 720 * 3600
 		val r = AviationWeather.since("KROC", last, now, AviationWeather.Budget(10), awc)!!
 		assertEquals(3, awc.requests.size)
-		assertEquals(720, AviationWeather.newMetars(r, "KROC", last).size)   // every hour, none lost
+		assertEquals(720, AviationWeather.hourly(AviationWeather.newReports(r, "KROC", last)).size)   // every hour, none lost
 		assertEquals(awc.requests[0].third, null)
 		assertEquals(r.filter { it.epoch < awc.requests[1].third!! }.isNotEmpty(), true)
 	}
@@ -106,7 +118,7 @@ class AviationWeatherTest
 		val from = now - 400 * 3600; val to = now - 100 * 3600
 		val r = AviationWeather.between("KROC", from, to, now, AviationWeather.Budget(10), awc)!!
 		assertEquals(to, awc.requests[0].third)
-		assertEquals(300, AviationWeather.newMetars(r, "KROC", from - 1).size)   // every hour from..to
+		assertEquals(300, AviationWeather.hourly(AviationWeather.newReports(r, "KROC", from - 1)).size)   // every hour from..to
 		assertEquals(true, r.all { it.epoch in from..to })
 	}
 

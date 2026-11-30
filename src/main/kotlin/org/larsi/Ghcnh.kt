@@ -44,8 +44,10 @@ import org.larsi.util.WeatherToolsConfig
  * Station id: USW000 + the WBAN part of Icao.usafWban (all 304 are in GHCNh's station list).
  *
  * GHCNh merges every source into one row per timestamp; each value carries its own report type,
- * source and quality code. Only METAR rows (report type FM15) are kept; SPECI (FM16) and SYNOP
- * (FM12) are left out, as AviationWeather leaves out AWC's SPECIs.
+ * source and quality code. Only rows of report type FM15 (routine METAR) are read; SPECI (FM16)
+ * and SYNOP (FM12) are left out. NOAA labels many SPECIs FM15 too, with no other column to tell
+ * them apart; Metar.hourly leaves them out by their text (no SLP group in an hour that has one),
+ * as AviationWeather leaves out what AWC calls SPECI.
  *
  * Values: every channel comes from the row's raw METAR (the `REM` column) by Metar.parse, the
  * parser AviationWeather uses, not from GHCNh's value columns. The columns would make the archive
@@ -98,9 +100,9 @@ object Ghcnh
 	const val MAX_STEP = 5400
 	private const val GAP_LISTED = 3 * 3600 // gaps this long or longer (2 hours without a METAR) are listed in the log
 
-	/** One METAR's values by channel, at its epoch (UTC seconds); `tGroup`: its raw text (the REM
-	 *  column) has the T group ([Metar.hasTGroup]). */
-	data class Observation(val epoch: Int, val values: Map<Int, String>, val tGroup: Boolean = false)
+	/** One METAR's values by channel, at its epoch (UTC seconds), and its raw text (the REM
+	 *  column), which [Metar.hourly] reads to pick the hour's. */
+	data class Observation(val epoch: Int, val values: Map<Int, String>, val raw: String = "")
 
 	/** The channels whose GHCNh column's quality code is honored, by column name. */
 	private val QUALITY_CHECKED = linkedMapOf(
@@ -138,7 +140,7 @@ object Ghcnh
 		values -= failed
 		if (Metar.TEMPERATURE in failed || Metar.DEW_POINT in failed) values -= Metar.RELATIVE_HUMIDITY
 
-		return if (values.isEmpty()) null else Observation(parseEpoch(get("DATE")), values, Metar.hasTGroup(raw))
+		return if (values.isEmpty()) null else Observation(parseEpoch(get("DATE")), values, raw)
 	}
 
 	/** Every METAR in a (gzipped) PSV file, in time order, one per epoch. */
@@ -154,10 +156,11 @@ object Ghcnh
 		return byEpoch.values.toList()
 	}
 
-	/** One METAR per clock hour (UTC) of `station`'s observations, by [Metar.hourly] (the rule both
-	 *  writers share; the header has why). Output sorted. */
+	/** The observations of `station` that are stored, one per clock hour (UTC), by [Metar.hourly]
+	 *  (the rule both writers share, specials left out; the header has the measurements). Output
+	 *  sorted. */
 	fun hourly(observations: List<Observation>, station: String): List<Observation> =
-		Metar.hourly(observations, station, { it.epoch }, { it.tGroup })
+		Metar.hourly(observations, station, { it.epoch }, { it.raw })
 
 	/** Sorted epochs as runs of neighbors at most `maxStep` apart, each the range from its first
 	 *  epoch to its last (a lone epoch is a run of its own). */

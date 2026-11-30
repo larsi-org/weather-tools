@@ -39,7 +39,11 @@ Each JSON entry (fields used):
  "metarType":"METAR","rawOb":"METAR KROC 271954Z 20005KT 10SM FEW019 SCT024 BKN031 08/06 A2933 RMK AO2 SLP939 T00780056"}
 ```
 
-- `obsTime` is UTC epoch seconds, always a whole minute (METAR times are `ddhhmmZ`).
+- `obsTime` is UTC epoch seconds, always a whole minute (METAR times are `ddhhmmZ`). It is the
+  time AWC dates the report by, which for a report that arrives late is the wrong day: KAFF's
+  METARs of 2026-11-08 (`METAR KAFF 081955Z ...`) came in on Nov 9 and have `obsTime` Nov 9
+  19:55. Take the time from the text's `ddhhmmZ`, in the month nearest `obsTime`
+  (`Metar.reportEpoch`).
 - `metarType` is `METAR` or `SPECI`. **Keep only `METAR`.** A SPECI is a special report on a
   change in the weather, not the hourly observation. (The harvester this replaced stored whatever
   was newest when it polled, often a SPECI, and so missed hourly METARs.)

@@ -80,21 +80,76 @@ object Metar
 		return tokens.subList(0, end).joinToString(" ")
 	}
 
+	private const val MAX_TIME_SHIFT = 7 * 86400
+
+	/** The UTC epoch of the report's own time group (ddhhmmZ), which names only the day of the
+	 *  month: the date with that day in the month of `near` (the source's time for the report) or
+	 *  the month before or after, whichever is closest to `near`. `near` itself when the text has
+	 *  no time group or it lies more than 7 days away (a broken group). The text's time is the
+	 *  report's: AWC dates a report by when it arrived, so a late one gets the wrong day (KAFF's
+	 *  METARs of 2026-11-08, "METAR KAFF 081955Z ...", came in on Nov 9 with obsTime Nov 9
+	 *  19:55), where GHCNh's DATE matches the text in all of 2026's 2,390,773 METARs. */
+	@JvmStatic
+	fun reportEpoch(metar: String, near: Int): Int {
+		val tokens = firstReport(metar).split(' ')
+		val time = tokens.firstOrNull { TIME.matches(it) } ?: return near
+		val day = time.substring(0, 2).toInt()
+		val hour = time.substring(2, 4).toInt()
+		val minute = time.substring(4, 6).toInt()
+		if (hour > 23 || minute > 59) return near
+		val month = java.time.Instant.ofEpochSecond(near.toLong()).atZone(java.time.ZoneOffset.UTC).toLocalDate().withDayOfMonth(1)
+		val best = (-1L..1L).mapNotNull { offset ->
+			val m = month.plusMonths(offset)
+			if (day < 1 || day > m.lengthOfMonth()) null
+			else m.withDayOfMonth(day).atTime(hour, minute).toEpochSecond(java.time.ZoneOffset.UTC)
+		}.minByOrNull { Math.abs(it - near) } ?: return near
+		return if (Math.abs(best - near) > MAX_TIME_SHIFT) near else best.toInt()
+	}
+
 	/** Stations with a second instrument's METARs at a fixed minute next to their own, by the own
 	 *  METAR's minute: KCYS sends :53 and :55 in nearly every hour, with clearly different values;
 	 *  AWC has only the :53 one (see Ghcnh's header). */
 	val OWN_MINUTE = mapOf("kcys" to 53)
 
-	/** One METAR per clock hour (UTC) of one station's `reports`: the one at the station's
-	 *  [OWN_MINUTE] when the hour has it, else the hour's latest with a T group ([hasTGroup] gives
-	 *  `tGroup`), else the hour's latest. Both writers keep the hour this way; Ghcnh's header has
-	 *  the measurements behind the rule. Output sorted by epoch. */
-	fun <T> hourly(reports: List<T>, station: String, epoch: (T) -> Int, tGroup: (T) -> Boolean): List<T> {
+	/** Which of one station's reports `log` stores: one routine METAR per clock hour (UTC). Both
+	 *  writers hand over every report they have, with its raw text (`raw`), and keep what this
+	 *  returns, so what is kept and what is left out is decided here only:
+	 *  1. Specials are left out: a report whose text says SPECI ([isSpecial]; AWC's `rawOb` starts
+	 *     with its type), and, in an hour where a report has a sea level pressure
+	 *     ([hasSeaLevelPressure]), those without one. Routine METARs of a station that reports sea
+	 *     level pressure carry it, specials do not; GHCNh labels many specials FM15, a routine report, and its
+	 *     text has no type (KABI 2026-11-15: 23:52 "... SLP232 T00940089 ...", 23:55 "... RMK AO2
+	 *     T00940089 $", a SPECI at AWC). A special's P group starts again after the routine
+	 *     METAR, so keeping one lost the hour's rain (KDEN 2026-09-18 23:53 P0085, 23:59 P0000).
+	 *  2. Of the rest, the one at the station's [OWN_MINUTE] when the hour has it, else the hour's
+	 *     latest with a T group ([hasTGroup]), else the hour's latest. Ghcnh's header has the
+	 *     measurements behind this.
+	 *  Output sorted by epoch. */
+	fun <T> hourly(reports: List<T>, station: String, epoch: (T) -> Int, raw: (T) -> String): List<T> {
 		val own = OWN_MINUTE[station.lowercase()]
-		return reports.groupBy { epoch(it) / 3600 }.values.map { h ->
+		return reports.filter { !isSpecial(raw(it)) }.groupBy { epoch(it) / 3600 }.values.map { all ->
+			val withSlp = all.filter { hasSeaLevelPressure(raw(it)) }
+			val h = withSlp.ifEmpty { all }
 			own?.let { m -> h.filter { epoch(it) / 60 % 60 == m }.maxByOrNull(epoch) }
-				?: h.filter(tGroup).maxByOrNull(epoch) ?: h.maxBy(epoch)
+				?: h.filter { hasTGroup(raw(it)) }.maxByOrNull(epoch) ?: h.maxBy(epoch)
 		}.sortedBy(epoch)
+	}
+
+	/** Whether the [firstReport] says it is a special report (SPECI, also as `SPECI COR`). */
+	@JvmStatic
+	fun isSpecial(metar: String): Boolean = firstReport(metar).startsWith("SPECI ")
+
+	private val SEA_LEVEL_PRESSURE_GROUP = Regex("""^SLP\d{3}$""")
+
+	/** Whether the remarks of the [firstReport] have a sea level pressure (SLPddd). SLPNO does not
+	 *  count: a report that says it has none is no better a routine METAR (KOGD 2026-11-18 16:53,
+	 *  "AUTO A3016 RMK AO2 SLPNO ...", has no wind or temperature, the full METAR of the hour is
+	 *  16:57 without remarks). */
+	@JvmStatic
+	fun hasSeaLevelPressure(metar: String): Boolean {
+		val tokens = firstReport(metar).split(' ')
+		val rmk = tokens.indexOf("RMK")
+		return rmk >= 0 && tokens.subList(rmk, tokens.size).any { SEA_LEVEL_PRESSURE_GROUP.matches(it) }
 	}
 
 	private val T_GROUP = Regex("""\sT[01]\d{3}(?:[01]\d{3})?(?=\s|$)""")
