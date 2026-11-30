@@ -12,7 +12,7 @@ class MetarTest
 	fun `parse reads a full METAR, the remark's T group and SLP included`() {
 		// KROC, GeoNames 2026-11-24 (its own fields: humidity 53, clouds "overcast")
 		val v = Metar.parse("KROC 241754Z 33010KT 10SM OVC035 03/M06 A3050 RMK AO2 SLP338 T00281056 10033 21006 50007")
-		assertEquals(mapOf(0 to "2.8", 1 to "-5.6", 2 to "54", 3 to "1033.8", 4 to "330", 5 to "5.1", 6 to "0.0", 8 to "10", 10 to "16.09"), v)
+		assertEquals(mapOf(0 to "2.8", 1 to "-5.6", 2 to "54", 3 to "1033.8", 4 to "330", 5 to "5.1", 6 to "0.000", 8 to "10", 10 to "16.09"), v)
 	}
 
 	@Test
@@ -40,7 +40,7 @@ class MetarTest
 		assertEquals("-4.4", v[1])
 		assertEquals("100", v[2])
 		assertEquals("999.8", v[3])  // SLP998: below 500 is 10xx.x, from 500 9xx.x
-		assertEquals("1.5", v[Metar.RAIN])  // P0006
+		assertEquals("1.524", v[Metar.RAIN])  // P0006
 		assertEquals("10", v[Metar.CLOUDS])
 		assertEquals("73", v[Metar.PRESENT_WEATHER])  // SN 73 outranks FZFG 49
 		assertEquals("0.80", v[Metar.VISIBILITY])  // 1/2SM
@@ -80,18 +80,18 @@ class MetarTest
 	fun `parse reads past a leading report type, as AWC sends it`() {
 		// AWC rawOb, KROC 2026-11-11 05:54
 		val v = Metar.parse("METAR KROC 110554Z 24005KT 10SM FEW070 04/03 A2996 RMK AO2 SLP149 T00390028 10122 20039 50001 $")
-		assertEquals(mapOf(0 to "3.9", 1 to "2.8", 2 to "93", 3 to "1014.9", 4 to "240", 5 to "2.6", 6 to "0.0", 8 to "2", 10 to "16.09"), v)
+		assertEquals(mapOf(0 to "3.9", 1 to "2.8", 2 to "93", 3 to "1014.9", 4 to "240", 5 to "2.6", 6 to "0.000", 8 to "2", 10 to "16.09"), v)
 	}
 
 	@Test
 	fun `parse reads rain from the P group, a trace as 0, and no P group at a gauge as 0`() {
 		// GHCNh 2026: KLAA 09 13:53, KLAA 19 14:53, KROC 27 04:54, KLAA 01 00:53
-		assertEquals("1.8", Metar.parse("METAR KLAA 091353Z AUTO 02012G18KT 1/2SM SN FZFG VV005 M02/M02 A3000 RMK AO2 SNB1254 SLP170 P0007 T10171022 \$")[Metar.RAIN])
-		assertEquals("0.3", Metar.parse("METAR KLAA 191453Z AUTO 00000KT 3/4SM -SN BR OVC021 M03/M04 A3037 RMK AO2 SLP301 P0001 60001 T10331044 53016 \$")[Metar.RAIN])
-		assertEquals("0.0", Metar.parse("KROC 270454Z 34012KT 5SM -RA BR BKN010 OVC017 04/03 A2984 RMK AO2 PK WND 33026/0427 RAB52 SLP110 P0000 T00440033 4019400")[Metar.RAIN])
-		assertEquals("0.0", Metar.parse("METAR KLAA 010053Z AUTO 20009KT 10SM CLR 03/M05 A3007 RMK AO2 SLP207 T00331050 \$")[Metar.RAIN])
-		assertEquals("0.0", Metar.parse("METAR KBLV 051357Z 06011KT 1/4SM +SN FZFG VV009 M04/M05 A3014 RMK AO2A CIG 009V011 SLP215 \$")[Metar.RAIN])
-		assertEquals("0.0", Metar.parse("KDEN 020553Z 08008KT 10SM FEW110 FEW220 19/10 A2997 RMK A02 SLP061 T01940100")[Metar.RAIN])  // A02: NOAA's typo for AO2
+		assertEquals("1.778", Metar.parse("METAR KLAA 091353Z AUTO 02012G18KT 1/2SM SN FZFG VV005 M02/M02 A3000 RMK AO2 SNB1254 SLP170 P0007 T10171022 \$")[Metar.RAIN])
+		assertEquals("0.254", Metar.parse("METAR KLAA 191453Z AUTO 00000KT 3/4SM -SN BR OVC021 M03/M04 A3037 RMK AO2 SLP301 P0001 60001 T10331044 53016 \$")[Metar.RAIN])
+		assertEquals("0.000", Metar.parse("KROC 270454Z 34012KT 5SM -RA BR BKN010 OVC017 04/03 A2984 RMK AO2 PK WND 33026/0427 RAB52 SLP110 P0000 T00440033 4019400")[Metar.RAIN])
+		assertEquals("0.000", Metar.parse("METAR KLAA 010053Z AUTO 20009KT 10SM CLR 03/M05 A3007 RMK AO2 SLP207 T00331050 \$")[Metar.RAIN])
+		assertEquals("0.000", Metar.parse("METAR KBLV 051357Z 06011KT 1/4SM +SN FZFG VV009 M04/M05 A3014 RMK AO2A CIG 009V011 SLP215 \$")[Metar.RAIN])
+		assertEquals("0.000", Metar.parse("KDEN 020553Z 08008KT 10SM FEW110 FEW220 19/10 A2997 RMK A02 SLP061 T01940100")[Metar.RAIN])  // A02: NOAA's typo for AO2
 	}
 
 	@Test
@@ -100,7 +100,7 @@ class MetarTest
 		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 09/02 A3001 RMK AO1 SLP165")[Metar.RAIN])
 		assertNull(Metar.parse("KXYZ 241750Z 24008KT 10SM 09/02 A3001")[Metar.RAIN])
 		// a P group counts without AO2 too
-		assertEquals("0.5", Metar.parse("KXYZ 241750Z 24008KT 10SM -RA OVC010 09/08 A3001 RMK P0002")[Metar.RAIN])
+		assertEquals("0.508", Metar.parse("KXYZ 241750Z 24008KT 10SM -RA OVC010 09/08 A3001 RMK P0002")[Metar.RAIN])
 	}
 
 	@Test
@@ -257,7 +257,7 @@ class MetarTest
 			"18023G32KT 10SM CLR 20/M04 A2989 RMK AO2 PK WND 18034/1842 SLP088 P0002 T02001039")
 		assertEquals("18.9", v[Metar.TEMPERATURE])
 		assertEquals("1009.6", v[Metar.PRESSURE])
-		assertEquals("0.0", v[Metar.RAIN])   // the second METAR's P0002 is not this hour's
+		assertEquals("0.000", v[Metar.RAIN])   // the second METAR's P0002 is not this hour's
 		assertEquals(Metar.parse("METAR COR KNKT 070755Z 33013G22KT 7SM SKC 04/M01 A2976 RMK 70039101"),
 			Metar.parse("MET074METAR COR KNKT 070755Z METAR 33013G22KT 7SM SKC 04/M01 A2976 RMK 70039101="))
 	}

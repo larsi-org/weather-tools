@@ -39,7 +39,7 @@ class GhcnhTest
 		"REM" to KROC, *overrides)
 
 	private val KROC = "MET081METAR KROC 031554Z 23006KT 10SM FEW020 BKN070 02/M01 A3001 RMK AO2 SLP160 T00171011 \$="
-	private val ALL = mapOf(0 to "1.7", 1 to "-1.1", 2 to "82", 3 to "1016.0", 4 to "230", 5 to "3.1", 6 to "0.0",
+	private val ALL = mapOf(0 to "1.7", 1 to "-1.1", 2 to "82", 3 to "1016.0", 4 to "230", 5 to "3.1", 6 to "0.000",
 		8 to "6", 10 to "16.09")
 
 	@Test
@@ -170,7 +170,7 @@ class GhcnhTest
 		val kden = listOf(
 			Ghcnh.Observation(h + 53 * 60, emptyMap(), "KDEN 182353Z 01007KT 10SM -TSRA SCT040 BKN070CB BKN130 17/13 A3017 RMK AO2 SLP155 P0085 60085 T01670128 10300 20156 53015 \$"),
 			Ghcnh.Observation(h + 59 * 60, emptyMap(), "KDEN 182359Z 36010KT 10SM -RA SCT045 BKN080 BKN130 17/14 A3016 RMK AO2 TSE57 P0000 T01670139 \$"))
-		assertEquals("21.6", Metar.parse(Ghcnh.hourly(kden, "kden").single().raw)[Metar.RAIN])
+		assertEquals("21.590", Metar.parse(Ghcnh.hourly(kden, "kden").single().raw)[Metar.RAIN])
 		// a station without SLP: every report counts, the latest with a T group
 		val awos = listOf(Ghcnh.Observation(h + 15 * 60, emptyMap(), "KXYZ 151815Z AUTO 00000KT 10SM CLR 09/09 A3023 RMK AO2 T00940089"),
 			Ghcnh.Observation(h + 35 * 60, emptyMap(), "KXYZ 151835Z AUTO 00000KT 10SM CLR 09/09 A3023 RMK AO2 T00940089"))

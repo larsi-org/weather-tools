@@ -286,9 +286,11 @@ object Metar
 	 *    SLPNO or none: left out.
 	 *  - 4 wind direction (degrees), 5 wind speed (m/s, NOAA's rounding): dddssKT (or MPS); a
 	 *    variable (VRB) or calm (000) wind has a speed but no direction.
-	 *  - 6 rain (mm): the remark's P group, hundredths of an inch since the last routine METAR,
-	 *    rounded half up to tenths of a mm (P0001 -> 0.3, P0006 -> 1.5); P0000 (a trace) is 0.0. A
-	 *    station with a rain gauge (AO2, AO2A, or the typo A02) and no P group had no rain: 0.0.
+	 *  - 6 rain (mm): the remark's P group, hundredths of an inch since the last routine METAR, in
+	 *    mm with 3 decimals, which is exact (0.01 in = 0.254 mm: P0001 -> 0.254, P0006 -> 1.524), so
+	 *    sums are exact too (tenths of a mm, as GHCNh has them, put 0.01 in at 0.3 and a total of
+	 *    light rain up to 18% high); P0000 (a trace) is 0.000. A station with a rain gauge (AO2,
+	 *    AO2A, or the typo A02) and no P group had no rain: 0.000.
 	 *    PNO (gauge out of service), and a station without a gauge (AO1, or no AOx at all) without a
 	 *    P group: left out.
 	 *  - 7 wind gust (m/s, rounded like wind speed): the G of the wind group (21017G39KT). None:
@@ -369,9 +371,9 @@ object Metar
 			if (RAIN_GAUGE.matches(token)) gauge = true
 			if (token == "PNO") gaugeOut = true
 			REMARK_RAIN.matchEntire(token)?.let { m ->
-				// hundredths of an inch * 0.254 mm, half up, in integers: (n * 254 + 50) / 100 tenths
-				val tenthsMm = (m.groupValues[1].toInt() * 254 + 50) / 100
-				rain = "${tenthsMm / 10}.${tenthsMm % 10}"
+				// hundredths of an inch * 0.254 mm, exactly, in integers: n * 254 thousandths of a mm
+				val thousandthsMm = m.groupValues[1].toInt() * 254
+				rain = "${thousandthsMm / 1000}.${"%03d".format(thousandthsMm % 1000)}"
 			}
 		}
 
@@ -382,7 +384,7 @@ object Metar
 		if (t != null && d != null) values[RELATIVE_HUMIDITY] = relativeHumidity(t, d).toString()
 		when {
 			rain != null -> values[RAIN] = rain!!
-			gauge && !gaugeOut -> values[RAIN] = "0.0"
+			gauge && !gaugeOut -> values[RAIN] = "0.000"
 		}
 		cover?.let { values[CLOUDS] = it.toString() }
 		weather?.let { values[PRESENT_WEATHER] = it.toString() }

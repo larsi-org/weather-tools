@@ -23,7 +23,7 @@ in `src/test/kotlin/org/larsi/util/` has a test vector for every rule below. cyd
 | 3 | Sea level pressure | hPa | tenths | remark `SLPppp` |
 | 4 | Wind direction | degrees | whole | body wind group |
 | 5 | Wind speed | m/s | tenths | body wind group |
-| 6 | Rain since the previous routine report | mm | tenths | remark `Prrrr`, gauge flag |
+| 6 | Rain since the previous routine report | mm | thousandths (exact) | remark `Prrrr`, gauge flag |
 | 7 | Wind gust | m/s | tenths | body wind group `G` |
 | 8 | Clouds (total cover) | tenths of the sky | whole | body cloud layers |
 | 9 | Present weather | WMO 4677 code | whole | body weather groups |
@@ -36,7 +36,7 @@ the same quantities. 8-10 only come from a METAR.
 that just means unknown. For three it has a meaning, so a reader must know which:
 
 - 6 rain: left out only when the station cannot measure rain (no gauge, or it is out). A station
-  with a working gauge and no `P` group stores 0.0.
+  with a working gauge and no `P` group stores 0.000.
 - 7 gust: left out means no significant gusts.
 - 9 present weather: left out means no significant weather.
 
@@ -98,11 +98,13 @@ The body's wind group `dddssKT` (or `MPS`, or a three-digit speed): `24005KT` is
 ### 6 rain (mm)
 
 The rain since the previous routine report: the remark `Prrrr`, hundredths of an inch since the
-last routine METAR, to mm and rounded half up to tenths (`P0001` 0.3, `P0006` 1.5, `P0085` 21.6):
+last routine METAR, in mm with 3 decimals: 0.01 in is exactly 0.254 mm, so the value is exact
+(`P0001` 0.254, `P0006` 1.524, `P0085` 21.590). Compute it in whole numbers (`rrrr * 254`
+thousandths of a mm) to keep it exact.
 
-- `P0000` (a trace) is 0.0.
+- `P0000` (a trace) is 0.000.
 - A station with a rain gauge (`AO2`, `AO2A`, or NOAA's typo `A02` in the remarks) and no `P`
-  group had no rain: 0.0. Without this, a dry hour could not be told from a missing one.
+  group had no rain: 0.000. Without this, a dry hour could not be told from a missing one.
 - `PNO` (gauge out of service), and a station without a gauge (`AO1`, or no `AOx` at all) without
   a `P` group: left out. A `P` group counts without `AO2` too.
 - The 3-, 6- and 24-hour groups (`6RRRR`, `7RRRR`) are not read: they are sums of the hourly
@@ -110,6 +112,13 @@ last routine METAR, to mm and rounded half up to tenths (`P0001` 0.3, `P0006` 1.
 
 The `P` group counts from the last routine METAR, which is one reason a special report must not be
 kept in its place ([`hourly-metars.md`](hourly-metars.md) section 5).
+
+**Why not tenths of a mm**, as NOAA's GHCNh stores precipitation: a single reading would still be
+exact (rounding moves it at most 0.05 mm, under half a hundredth of an inch, so it converts back to
+the station's hundredths), but sums drift, because the most common amount always rounds up: 0.01 in
+becomes 0.3 mm, 18% high, and is about 30% of all rainy readings. Over 31 days of 304 stations
+(13,124 rainy readings, November 2026) tenths gave a total 0.9% high, and a day of light rain up to
+18%. For inches, 2 decimals give the station's hundredths back exactly.
 
 ### 7 wind gust (m/s)
 
@@ -207,15 +216,15 @@ heavy snow and smoke.
 
 ```
 METAR KROC 110554Z 24005KT 10SM FEW070 04/03 A2996 RMK AO2 SLP149 T00390028 10122 20039 50001 $
--> 0: 3.9, 1: 2.8, 2: 93, 3: 1014.9, 4: 240, 5: 2.6, 6: 0.0, 8: 2, 10: 16.09
+-> 0: 3.9, 1: 2.8, 2: 93, 3: 1014.9, 4: 240, 5: 2.6, 6: 0.000, 8: 2, 10: 16.09
 ```
 
-No gust (7) and no present weather (9): neither is significant. Rain is 0.0: `AO2` and no `P`
+No gust (7) and no present weather (9): neither is significant. Rain is 0.000: `AO2` and no `P`
 group.
 
 ```
 KROC 270154Z 27004KT 3SM -RA BR OVC031 08/08 A2977 RMK AO2 SLP085 P0007 T00780078
--> 0: 7.8, 1: 7.8, 2: 100, 3: 1008.5, 4: 270, 5: 2.1, 6: 1.8, 8: 10, 9: 61, 10: 4.83
+-> 0: 7.8, 1: 7.8, 2: 100, 3: 1008.5, 4: 270, 5: 2.1, 6: 1.778, 8: 10, 9: 61, 10: 4.83
 ```
 
 ## 5. GHCNh: the raw METAR, not NOAA's columns
@@ -236,7 +245,8 @@ dropped with a failed temperature or dew point. About 3,300 values in 2026, most
 dew point; no gust or visibility value failed. AWC's live reports have no such check.
 
 `Metar.parse` against GHCNh's columns on every routine METAR of 2026, for the channels added last
-(2026-11-29):
+(2026-11-29, when `Metar.parse` still gave rain in tenths of a mm like GHCNh; with 3 decimals every
+rain value differs from GHCNh's by that rounding, at most 0.05 mm):
 
 | Channel | Equal | Within 0.1 (the other stream's rounding) | Different | Only `Metar.parse` | Only GHCNh |
 |---|---|---|---|---|---|
