@@ -240,26 +240,35 @@ fill) names another table. Every prod statement is shown to Lars first.
 5. The switch, in one go:
    1. Pause the aviationweather and aviationweather-fill Jenkins jobs.
    2. Deploy the jars (aviationweather, ghcnh, zeus: all on `weather_log` and channels 0-10).
-   3. Deploy the site's changes (below), clear `api/weather/history`'s file cache, and load every
-      weather page.
-   4. Run `aviationweather.jar` once: it catches `weather_log` up from its last reading (step 3).
+   3. Run `aviationweather.jar` once: it catches `weather_log` up from its last reading (step 3)
+      and moves `location.last_epoch` to it. Before the site: `api/weather/current` joins
+      `weather_log` on `last_epoch`, which the old job moved past `weather_log`'s newest reading,
+      so the site switched first would show no current values until this run.
+   4. Deploy the site: merge the html repo's branch `weather-log` into `main`, `lh2gd.sh`, and
+      load every weather page. `api/weather/history`'s cache file has a new name
+      (`weather-log-history.csv`), so no answer of the old shape is served.
    5. Re-enable the jobs.
 6. After a few days without problems, `DROP TABLE log;`. A rollback before that: the jars before
    the switch and the site's previous commit, which read and write `log` (`fill` makes up the
    hours it missed).
 
-The site's changes, prepared before step 1 and deployed in step 5:
+The site's changes, on the html repo's branch `weather-log` (44baf9aa, tested on the local copy
+2026-11-29, not deployed; `main` and prod stay on `log` until step 5), deployed in step 5:
 
 - `weather_log` instead of `log` in `api/weather/current.php`, `history.php`, `sensors.php`,
-  `data.php` and `yyyymm.php`.
-- `api/weather/sensors.php` (`$SENSOR_META`), `api/weather/graphs.php` (presets: rain,
-  `rainfallMm`/`rainfallIn`, gust, clouds on 8), `api/weather/current.php` and `history.php`
-  (`$sensor_ids`), `weather/index.php` (the map's clouds on 8), the report page's rain buckets
-  (sums, in `lib/larsi.org/data/bucket-series.js`), and `api/weather/index.php` (the channel
-  table and a note that 6 changed from clouds to rain on the swap date).
-- Visibility and present weather: how they are shown (a visibility preset, present weather as a
-  label or icon rather than a line) is decided when the site part is built; d3.easygraph has no
-  visibility preset yet.
+  `data.php` and `yyyymm.php` (and `lib/api/csv-data.php`'s example).
+- `api/weather/sensors.php`: `$SENSOR_META` for 0-10. `api/weather/current.php` and `history.php`:
+  columns 0-10.
+- `api/weather/graphs.php`: temperature, humidity, pressure, wind speed with gust (5, 7), wind
+  direction, rain (`rainfallIn`, 6), clouds (8), visibility (`visibilityMi`, 10). Present weather
+  (9) has no chart, the sensor table lists it; an icon is for later.
+- `weather/report.php`: rain is summed per hour and day (`bucketSeries`' new `sumSensors`, in
+  `lib/larsi.org/data/bucket-series.js`) and its chart scales to the data; the gust line breaks in
+  hours without a gust.
+- `weather/index.php`: the map's clouds on 8.
+- `api/weather/index.php`: the channel table, data from January 2026, a note that clouds moved
+  from 6 to 8, the examples with 11 columns.
+- Not in the branch: `api/CLAUDE.md` (local notes, not deployed) at the switch.
 
 Then cyd-station's WeatherStation: the same channel ids and the new values in `Metar.cpp`, and
 the current-conditions icon.
