@@ -1,12 +1,12 @@
 # Plan: channels 6-10 (rain, gust, clouds, present weather, visibility)
 
-Status (2026-11-29): `Metar.kt` parses all 11 channels and decides which reports are kept, with
-tests (sections 3 and 4 have the checks against 2026 and AWC), `Ghcnh.kt` reads every channel from
-the `REM` METAR with it, and the tools write the new table `weather_log` by default, or the
-`--table` given. Switched 2026-11-30 (section 5, steps 1-5 done): the site, the jars and the
-Jenkins jobs use `weather_log`; `log` is read by nothing and waits for step 6 (the drop). Not done
-yet: the drop and the CYD (whose port also needs the SPECI and time rules). The jars must not be deployed before the switch (section 5, step 5):
-they write `weather_log`, with clouds on channel 8.
+Status (2026-11-30): done. `Metar.kt` parses all 11 channels and decides which reports are kept,
+with tests (sections 3 and 4 have the checks against 2026 and AWC), `Ghcnh.kt` reads every channel
+from the `REM` METAR with it, and the tools write `weather_log` by default, or the `--table` given.
+Switched 2026-11-30 (section 5): the site, the jars, the Jenkins jobs and the CYD use
+`weather_log`, and `log` was dropped the same day (step 6). How a METAR is read and which one of an
+hour is kept are now written up in `metar-values.md` and `hourly-metars.md`; this plan keeps the
+history of the change.
 
 `larsi-weather2`'s `log` stores 7 channels per station-hour: the values GeoNames relayed, chosen
 to match a hobby weather station and EPW files. Both writers now read the raw METAR (AWC live,
@@ -175,9 +175,11 @@ fill) names another table. Every prod statement is shown to Lars first.
    `*.jar.2026-11-29-log.bak`), the catch-up as `aviationweather.jar fill --days 1` (304
    requests, 296 METARs; the normal run's 90-request budget would have taken several runs), then
    `zeus.jar` (so Zeus never saw `weather_log` behind), then the site (html `2f7e6fb5`, 11 files).
-6. After a few days without problems, `DROP TABLE log;`. A rollback before that: the jars before
-   the switch and the site's previous commit, which read and write `log` (`fill` makes up the
-   hours it missed).
+6. `DROP TABLE log;`. Done 2026-11-30 by Lars, earlier than the few days planned: by then nothing
+   had read or written `log` since the switch (its newest row 2026-11-29 21:35 MST), and
+   `weather_log` held every 2026 hour of all 304 stations. `log` had 33.1 million rows; 17.2
+   million of them were 2025, which is not loaded again (GHCNh still has it, should that change).
+   With `log` gone, the old jars (`*.jar.2026-11-29-log.bak`) are no rollback any more.
 
 The site's changes, on the html repo's branch `weather-log` (44baf9aa, tested on the local copy
 2026-11-29, not deployed; `main` and prod stay on `log` until step 5), deployed in step 5:
