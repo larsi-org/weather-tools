@@ -65,7 +65,8 @@ The remark's T group in tenths, else the body's whole degrees:
   The dew point half may be missing (`T0106`: 10.6, no dew point).
 - Body `03/M06`: 3.0 and -6.0 (`M` = minus). `11///` or `11/`: no dew point.
 
-Small automated airports send whole degrees only. Stored as tenths either way.
+Small automated airports send whole degrees only. Stored as tenths either way; a zero is stored as
+0.0, never -0.0 (`M00`, `T1000`).
 
 ### 2 relative humidity (%)
 
@@ -125,7 +126,9 @@ becomes 0.3 mm, 18% high, and is about 30% of all rainy readings. Over 31 days o
 The `G` part of the wind group (`21017G39KT`: 39 kt, 20.1 m/s), rounded like the wind speed. No
 `G`: left out, which means no significant gusts (a METAR reports a gust only when the wind varies
 by 10 knots or more). A gust not above the wind speed, or above 150 kt, is a typo and left out
-(`18015G250KT`, `31019G15KT`). `PK WND` (the hour's peak wind, in the remarks) is not read.
+(`18015G250KT`, `31019G15KT`). A gust in `MPS` is converted to knots (rounded) for the 150 kt
+check (`27010G80MPS`: 155 kt, left out). `PK WND` (the hour's peak wind, in the remarks) is not
+read.
 
 ### 8 clouds (tenths of the sky)
 
@@ -139,7 +142,8 @@ The most covered body layer, which is the total cover (each METAR layer counts t
 | `BKN` | 6 |
 | `OVC`, `VV` (sky obscured) | 10 |
 
-`FEW027 BKN060 OVC140` is 10, not the lowest layer's 2. No cloud group: left out, not taken as
+`FEW027 BKN060 OVC140` is 10, not the lowest layer's 2. A layer counts with a missing height
+(`OVC///`) and with a cloud type after it (`BKN015CB`). No cloud group: left out, not taken as
 clear.
 
 ### 9 present weather (WMO code table 4677)
@@ -165,7 +169,7 @@ code NOAA gives most (2026, all 304 stations); the rest follows the table.
 | `PO` dust whirls | 8 |
 | `SQ` squalls | 18 |
 | `FC` funnel cloud | 19 |
-| `SS`, `DS` sand- or duststorm; `+`, `VC` | 31; 34, 9 |
+| `SS`, `DS` sand- or duststorm; `+`, `VC`; with `TS` | 31; 34, 9; 98 |
 | `TS` alone, `VCTS` | 17 |
 | `TS` with precipitation; heavy | 95; 97 |
 | `TS` with hail (`GR`, `GS`); heavy | 96; 99 |
@@ -206,7 +210,10 @@ The body's prevailing visibility, to km and rounded to hundredths:
 
 - Statute miles: `10SM` 16.09, `1 1/2SM` 2.41, `1/4SM` 0.40. `M1/4SM` (less than) and `P6SM` (more
   than) give their bound: 0.40 and 9.66.
-- Meters (outside the US): `0800` 0.80, `9999` (10 km or more) 10.00.
+- Meters (outside the US): `0800` 0.80, `9999` (10 km or more) 10.00. A four-digit group counts as
+  meters only after the time group.
+- The first visibility group of the body counts; a second one (a direction's visibility) is not
+  read. A fraction takes the whole miles from a one-digit group right before it (`1 1/2SM`).
 - No visibility group: left out. Runway visual range (`R04/5000VP6000FT`) is not read.
 
 US METARs cap visibility at 10 SM, so it is at the cap most hours; the interesting values are fog,

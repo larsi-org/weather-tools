@@ -62,8 +62,18 @@ Each JSON entry (the fields used):
   `metarType` says the same.
 - `obsTime` is UTC epoch seconds, a whole minute, but not always the report's time (section 4).
 - Skip entries missing any of `icaoId`, `obsTime`, `metarType`, `rawOb`.
-- The same minute can come twice for a station (a METAR and a SPECI, or an original and its `COR`
-  correction). The reference keeps one report per minute, a METAR before a SPECI
+- The same minute can come more than once for a station (a METAR and a SPECI, an original and its
+  `COR` correction, a resend). Keep one report per minute, in this order:
+  1. a METAR before a SPECI; a SPECI with `COR` is still a special, so it never beats the routine
+     METAR;
+  2. among the rest, a report whose text has `COR` before one without: the station itself says it
+     replaces the original. The marker sits in different places (`METAR KEYW 151653Z COR ...`,
+     `METAR COR KNKT ...`, `KNKT COR 071555Z ...`), so look for the `COR` token among the header
+     words (the leading report type, station and time), not at a fixed position. `metarType`
+     stays `METAR` on a correction, so it cannot tell them apart;
+  3. still a tie (two corrections, or a resend without a marker): the later `receiptTime`.
+
+  The reference does step 1 only and then keeps the first report of the minute
   (`AviationWeather.newReports`).
 
 ### NOAA's GHCNh archive
@@ -98,6 +108,8 @@ the station (and `METAR`, `SPECI`, `COR`) of a second time group. Two cases are 
 report: a repeated time without a station before it (KNKT 2026-06-06: `METAR KNKT 061755Z COR
 061755Z 21010KT ...`), and a header with nothing after it, which a correction repeats (KNKT
 2026-04-12: `METAR KNKT 120755Z COR METAR KNKT 120755Z 35016KT ...`: the second is the report).
+The next report's type can be glued to the end mark (KLAM 2026-03-05: `... T02020034 $METAR KLAM
+051955Z ...`): the report ends before it, without the `$METAR`.
 Every check below (`isSpecial`, `hasSeaLevelPressure`, `hasTGroup`) and `parse` reads the first
 report only, so any raw text can be passed to them. Store the raw text as it came; the cut is
 cheap to repeat.
@@ -106,8 +118,8 @@ cheap to repeat.
 
 Take the time from the text's `ddhhmmZ` (`Metar.reportEpoch`). It names only the day of the month:
 use the date with that day in the month of the source's time, or the month before or after,
-whichever is closest. A time more than 7 days from the source's is a broken group: keep the
-source's.
+whichever is closest. A time more than 7 days from the source's, or one that cannot exist (an
+hour above 23, a minute above 59), is a broken group: keep the source's.
 
 AWC's `obsTime` is when a report arrived, for a late one: KAFF's METARs of 2026-11-08 (`METAR KAFF
 081955Z ...`) came in on Nov 9 and have `obsTime` Nov 9 19:55. Keyed by `obsTime`, they land a day
@@ -149,6 +161,9 @@ section 5, keep:
 2. else the hour's latest report with a T group in its remarks (`Metar.hasTGroup`: a remarks
    token `T[01]ddd`, optionally followed by `[01]ddd`, searched only after ` RMK `);
 3. else the hour's latest.
+
+Two reports at the same epoch are one minute (section 2), so the hour's latest is always one
+report.
 
 Why, measured on NOAA's 2025-2026 archive of 304 US stations (4.91 million station-hours):
 
