@@ -96,8 +96,9 @@ object AviationWeather
 	private const val PAUSE_MS = 1000L
 	private const val CHANNELS = Metar.CHANNELS
 
-	/** One report as AWC sends it: station, observation time (UTC seconds), METAR or SPECI, raw text. */
-	data class Report(val icao: String, val epoch: Int, val type: String, val raw: String)
+	/** One report as AWC sends it: station, observation time (UTC seconds), METAR or SPECI, raw text,
+	 *  and when AWC received it (UTC seconds, 0 when unknown). */
+	data class Report(val icao: String, val epoch: Int, val type: String, val raw: String, val receipt: Int = 0)
 
 	/** Fetches the reports of `ids` for the `hours` before `end` (UTC seconds; null: now). */
 	fun interface Fetcher
@@ -120,16 +121,20 @@ object AviationWeather
 			val epoch = o.get("obsTime")?.takeIf { !it.isJsonNull }?.asInt ?: return@mapNotNull null
 			val type = o.get("metarType")?.takeIf { !it.isJsonNull }?.asString ?: return@mapNotNull null
 			val raw = o.get("rawOb")?.takeIf { !it.isJsonNull }?.asString ?: return@mapNotNull null
-			Report(icao, Metar.reportEpoch(raw, epoch), type, raw)
+			val receipt = o.get("receiptTime")?.takeIf { !it.isJsonNull }?.asString
+				?.let { runCatching { java.time.Instant.parse(it).epochSecond.toInt() }.getOrNull() } ?: 0
+			Report(icao, Metar.reportEpoch(raw, epoch), type, raw, receipt)
 		}
 	}
 
-	/** The reports of `icao` after `after`, oldest first, one per epoch (a METAR before a SPECI of
-	 *  the same minute); [hourly] leaves out the SPECIs. */
+	/** The reports of `icao` after `after`, oldest first, one per epoch. Of the same minute: a METAR
+	 *  before a SPECI (a SPECI COR is still a special), then a correction ([Metar.isCorrection])
+	 *  before one without, then the later receipt. [hourly] leaves out the SPECIs. */
 	@JvmStatic
 	fun newReports(reports: List<Report>, icao: String, after: Int): List<Report> =
 		reports.filter { it.icao == icao && it.epoch > after }
-			.sortedWith(compareBy({ it.epoch }, { it.type != "METAR" })).distinctBy { it.epoch }
+			.sortedWith(compareBy({ it.epoch }, { it.type != "METAR" }, { !Metar.isCorrection(it.raw) }, { -it.receipt }))
+			.distinctBy { it.epoch }
 
 	/** One METAR per clock hour (UTC) of one station's reports, by [Metar.hourly] (the rule both
 	 *  writers share, which leaves out the SPECIs), and only for hours over by `until` (null: every

@@ -40,7 +40,8 @@ class AviationWeatherTest
 			{"icaoId":"KXYZ","obsTime":null,"metarType":"METAR","rawOb":"METAR KXYZ"}]"""
 		val r = AviationWeather.parseReports(body)
 		assertEquals(2, r.size)
-		assertEquals(Report("KROC", 1795809240, "METAR", "METAR KROC 271954Z 20005KT 10SM FEW019 SCT024 BKN031 08/06 A2933 RMK AO2 SLP939 T00780056"), r[0])
+		assertEquals(Report("KROC", 1795809240, "METAR", "METAR KROC 271954Z 20005KT 10SM FEW019 SCT024 BKN031 08/06 A2933 RMK AO2 SLP939 T00780056", 1795809856), r[0])
+		assertEquals(0, r[1].receipt)   // no receiptTime
 		assertEquals("SPECI", r[1].type)
 		assertEquals(emptyList<Report>(), AviationWeather.parseReports(""))
 	}
@@ -52,6 +53,22 @@ class AviationWeatherTest
 			Report("KROC", 400, "SPECI", "s4"), Report("KROC", 400, "METAR", "m4"))
 		assertEquals(listOf(200, 250, 300, 400), AviationWeather.newReports(r, "KROC", 100).map { it.epoch })
 		assertEquals("m4", AviationWeather.newReports(r, "KROC", 100).last().raw)   // a METAR before a SPECI of the same minute
+	}
+
+	@Test
+	fun `newReports keeps a correction over the original, the later receipt on a tie, never a SPECI over a METAR`() {
+		fun keep(vararg r: Report) = AviationWeather.newReports(r.toList(), "KEYW", 0).single().raw
+		val original = Report("KEYW", 600, "METAR", "METAR KEYW 151653Z 16014G21KT 10SM FEW018 28/23 A3002", 610)
+		val cor = Report("KEYW", 600, "METAR", "METAR KEYW 151653Z COR 16014G21KT 10SM FEW018 28/23 A3002", 900)
+		val corFirst = Report("KEYW", 600, "METAR", "METAR COR KEYW 151653Z 16014G21KT 10SM FEW018 28/23 A3002", 500)
+		val resend = Report("KEYW", 600, "METAR", "METAR KEYW 151653Z 16014KT 10SM FEW018 28/23 A3002", 700)
+		val speciCor = Report("KEYW", 600, "SPECI", "SPECI COR KEYW 151653Z 16014G21KT 10SM FEW018 28/23 A3002", 950)
+		assertEquals(cor.raw, keep(original, cor))
+		assertEquals(cor.raw, keep(cor, original))                   // not by AWC's order
+		assertEquals(corFirst.raw, keep(resend, corFirst))           // COR before the station, received earlier
+		assertEquals(resend.raw, keep(original, resend))             // no COR: the later receipt
+		assertEquals(cor.raw, keep(corFirst, cor))                   // two corrections: the later receipt
+		assertEquals(original.raw, keep(speciCor, original))         // a SPECI COR is still a special
 	}
 
 	@Test

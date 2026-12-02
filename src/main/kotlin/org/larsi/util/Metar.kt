@@ -41,7 +41,7 @@ object Metar
 	private val TREND = setOf("NOSIG", "BECMG", "TEMPO")
 	private val REMARK_RAIN = Regex("""^P(\d{4})$""")
 	private val RAIN_GAUGE = Regex("""^A[O0]2A?$""")
-	private val BODY_TEMPERATURES = Regex("""^(M?\d{2})/(M?\d{2})?$""")
+	private val BODY_TEMPERATURES = Regex("""^(M?\d{2})/(M?\d{2}|//)?$""")  // 11/, 11///: no dew point
 	private val CLOUD_LAYER = Regex("""^(FEW|SCT|BKN|OVC|VV)(\d{3}|///)""")
 	private val REMARK_TEMPERATURES = Regex("""^T([01])(\d{3})(?:([01])(\d{3}))?$""")
 	private val REMARK_SEA_LEVEL_PRESSURE = Regex("""^SLP(\d{3})$""")
@@ -135,6 +135,17 @@ object Metar
 			own?.let { m -> h.filter { epoch(it) / 60 % 60 == m }.maxByOrNull(epoch) }
 				?: h.filter { hasTGroup(raw(it)) }.maxByOrNull(epoch) ?: h.maxBy(epoch)
 		}.sortedBy(epoch)
+	}
+
+	/** Whether the [firstReport] says it is a correction: a `COR` among its header words, the ones
+	 *  up to the time group and the one right after it (`METAR KEYW 151653Z COR ...`,
+	 *  `METAR COR KNKT ...`, `KNKT COR 071555Z ...`). */
+	@JvmStatic
+	fun isCorrection(metar: String): Boolean {
+		val tokens = firstReport(metar).split(' ')
+		val time = tokens.indexOfFirst { TIME.matches(it) }
+		if (time < 0) return false
+		return "COR" in tokens.subList(0, minOf(time + 2, tokens.size))
 	}
 
 	/** Whether the [firstReport] says it is a special report (SPECI, also as `SPECI COR`). */
@@ -347,7 +358,7 @@ object Metar
 			BODY_TEMPERATURES.matchEntire(token)?.let { m ->
 				fun whole(s: String) = if (s.startsWith("M")) -s.substring(1).toDouble() else s.toDouble()
 				temperature = whole(m.groupValues[1])
-				dewPoint = m.groupValues[2].takeIf { it.isNotEmpty() }?.let { whole(it) }
+				dewPoint = m.groupValues[2].takeIf { it.isNotEmpty() && it != "//" }?.let { whole(it) }
 			}
 			CLOUD_LAYER.find(token)?.let { m -> cover = maxOf(cover ?: 0, CLOUD_COVER.getValue(m.groupValues[1])) }
 			if (token in CLEAR_SKY) cover = maxOf(cover ?: 0, 0)

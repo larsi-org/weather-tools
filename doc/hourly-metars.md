@@ -61,6 +61,8 @@ Each JSON entry (the fields used):
 - `rawOb` starts with the report type (`METAR` or `SPECI`), so the text alone says what it is;
   `metarType` says the same.
 - `obsTime` is UTC epoch seconds, a whole minute, but not always the report's time (section 4).
+- `receiptTime` is when AWC received the report (ISO 8601, UTC). Only a tie below reads it; an
+  entry without it counts as received first.
 - Skip entries missing any of `icaoId`, `obsTime`, `metarType`, `rawOb`.
 - The same minute can come more than once for a station (a METAR and a SPECI, an original and its
   `COR` correction, a resend). Keep one report per minute, in this order:
@@ -69,12 +71,12 @@ Each JSON entry (the fields used):
   2. among the rest, a report whose text has `COR` before one without: the station itself says it
      replaces the original. The marker sits in different places (`METAR KEYW 151653Z COR ...`,
      `METAR COR KNKT ...`, `KNKT COR 071555Z ...`), so look for the `COR` token among the header
-     words (the leading report type, station and time), not at a fixed position. `metarType`
-     stays `METAR` on a correction, so it cannot tell them apart;
+     words (the words up to the time group and the one right after it), not at a fixed position
+     (`Metar.isCorrection`). `metarType` stays `METAR` on a correction, so it cannot tell them
+     apart;
   3. still a tie (two corrections, or a resend without a marker): the later `receiptTime`.
 
-  The reference does step 1 only and then keeps the first report of the minute
-  (`AviationWeather.newReports`).
+  The reference is `AviationWeather.newReports`.
 
 ### NOAA's GHCNh archive
 
@@ -119,7 +121,8 @@ cheap to repeat.
 Take the time from the text's `ddhhmmZ` (`Metar.reportEpoch`). It names only the day of the month:
 use the date with that day in the month of the source's time, or the month before or after,
 whichever is closest. A time more than 7 days from the source's, or one that cannot exist (an
-hour above 23, a minute above 59), is a broken group: keep the source's.
+hour above 23, a minute above 59, a day that none of the three months has), is a broken group:
+keep the source's.
 
 AWC's `obsTime` is when a report arrived, for a late one: KAFF's METARs of 2026-11-08 (`METAR KAFF
 081955Z ...`) came in on Nov 9 and have `obsTime` Nov 9 19:55. Keyed by `obsTime`, they land a day

@@ -55,6 +55,14 @@ class MetarTest
 		assertNull(v[3])  // SLPNO
 		assertNull(v[4])  // variable wind: no direction
 		assertEquals("1.5", v[5])
+		// a missing dew point as TT/ (US) or TT/// (WMO)
+		for ((metar, temperature) in listOf("KXYZ 241750Z 00000KT 10SM CLR 11/ A3001" to "11.0",
+				"KXYZ 241750Z 00000KT 10SM CLR 11/// A3001" to "11.0", "LFRI 021930Z AUTO 14006KT 9000 NSC M04/// Q1029" to "-4.0")) {
+			val w = Metar.parse(metar)
+			assertEquals(temperature, w[Metar.TEMPERATURE], metar)
+			assertNull(w[Metar.DEW_POINT], metar)
+			assertNull(w[Metar.RELATIVE_HUMIDITY], metar)
+		}
 	}
 
 	@Test
@@ -294,6 +302,10 @@ class MetarTest
 		assertEquals(listOf(56), pick(unlabeled))          // no report of the hour has SLP: kept
 		assertEquals(emptyList<Int>(), pick(speci))        // SPECIs only: nothing
 		assertEquals(true, Metar.isSpecial("SPECI COR KABI 152355Z 02008KT RMK AO2"))
+		assertEquals(true, Metar.isCorrection("METAR KEYW 151653Z COR 16014G21KT 10SM"))
+		assertEquals(true, Metar.isCorrection("METAR COR KNKT 070755Z 33013G22KT"))
+		assertEquals(true, Metar.isCorrection("KNKT COR 071555Z 20007KT RMK AO2"))
+		assertEquals(false, Metar.isCorrection("METAR KEYW 151653Z 16014G21KT 10SM RMK AO2 COR 1655"))   // only the header counts
 		assertEquals(false, Metar.isSpecial("MET081METAR KABI 152352Z 02008KT RMK AO2 SLP232"))
 		assertEquals(true, Metar.hasSeaLevelPressure("MET081METAR KABI 152352Z 02008KT RMK AO2 SLP232="))
 		assertEquals(false, Metar.hasSeaLevelPressure("KABI 152352Z 02008KT RMK AO2 PRESRR"))

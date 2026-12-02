@@ -127,7 +127,7 @@ The `G` part of the wind group (`21017G39KT`: 39 kt, 20.1 m/s), rounded like the
 `G`: left out, which means no significant gusts (a METAR reports a gust only when the wind varies
 by 10 knots or more). A gust not above the wind speed, or above 150 kt, is a typo and left out
 (`18015G250KT`, `31019G15KT`). A gust in `MPS` is converted to knots (rounded) for the 150 kt
-check (`27010G80MPS`: 155 kt, left out). `PK WND` (the hour's peak wind, in the remarks) is not
+check (`27010G80MPS`: 156 kt, left out). `PK WND` (the hour's peak wind, in the remarks) is not
 read.
 
 ### 8 clouds (tenths of the sky)
