@@ -71,8 +71,9 @@ Each JSON entry (the fields used):
   2. among the rest, a report whose text has `COR` before one without: the station itself says it
      replaces the original. The marker sits in different places (`METAR KEYW 151653Z COR ...`,
      `METAR COR KNKT ...`, `KNKT COR 071555Z ...`), so look for the `COR` token among the header
-     words (the words up to the time group and the one right after it), not at a fixed position
-     (`Metar.isCorrection`). `metarType` stays `METAR` on a correction, so it cannot tell them
+     words (the words up to the time group and the report modifiers right after it, `AUTO` and
+     `COR` in either order: `COR AUTO` and, rarely, `AUTO COR`, KBLV 2026-03-27), not at a fixed
+     position, and without a time group the report is not a correction (`Metar.isCorrection`). `metarType` stays `METAR` on a correction, so it cannot tell them
      apart;
   3. still a tie (two corrections, or a resend without a marker): the later `receiptTime`.
 

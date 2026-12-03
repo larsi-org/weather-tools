@@ -138,14 +138,15 @@ object Metar
 	}
 
 	/** Whether the [firstReport] says it is a correction: a `COR` among its header words, the ones
-	 *  up to the time group and the one right after it (`METAR KEYW 151653Z COR ...`,
-	 *  `METAR COR KNKT ...`, `KNKT COR 071555Z ...`). */
+	 *  up to the time group and the report modifiers right after it, `AUTO` and `COR` in either
+	 *  order (`METAR KEYW 151653Z COR ...`, `METAR COR KNKT ...`, `KNKT COR 071555Z ...`,
+	 *  `KBLV 270155Z AUTO COR ...`). No time group: not a correction. */
 	@JvmStatic
 	fun isCorrection(metar: String): Boolean {
 		val tokens = firstReport(metar).split(' ')
 		val time = tokens.indexOfFirst { TIME.matches(it) }
 		if (time < 0) return false
-		return "COR" in tokens.subList(0, minOf(time + 2, tokens.size))
+		return "COR" in tokens.subList(0, time + 1) + tokens.drop(time + 1).takeWhile { it == "AUTO" || it == "COR" }
 	}
 
 	/** Whether the [firstReport] says it is a special report (SPECI, also as `SPECI COR`). */

@@ -306,6 +306,12 @@ class MetarTest
 		assertEquals(true, Metar.isCorrection("METAR COR KNKT 070755Z 33013G22KT"))
 		assertEquals(true, Metar.isCorrection("KNKT COR 071555Z 20007KT RMK AO2"))
 		assertEquals(false, Metar.isCorrection("METAR KEYW 151653Z 16014G21KT 10SM RMK AO2 COR 1655"))   // only the header counts
+		assertEquals(true, Metar.isCorrection("METAR KBLV 270155Z AUTO COR 22012KT 10SM CLR 27/17 A2972 RMK AO2A COR 0257"))  // GHCNh, KBLV 2026-03-27
+		assertEquals(true, Metar.isCorrection("METAR EGCC 021920Z COR AUTO VRB01KT 9999 NCD 05/04 Q1030"))
+		assertEquals(true, Metar.isCorrection("METAR KNKT 061755Z COR 061755Z 21010KT 7SM BKN020"))
+		assertEquals(true, Metar.isCorrection("METAR KNKT 120755Z COR METAR KNKT 120755Z 35016KT 7SM CLR"))
+		assertEquals(false, Metar.isCorrection("METAR COR KROC 28010KT 10SM CLR 11/02 A2992"))   // no time group
+		assertEquals(false, Metar.isCorrection("KXYZ 241750Z VCSH COR 24008KT"))               // past the modifiers
 		assertEquals(false, Metar.isSpecial("MET081METAR KABI 152352Z 02008KT RMK AO2 SLP232"))
 		assertEquals(true, Metar.hasSeaLevelPressure("MET081METAR KABI 152352Z 02008KT RMK AO2 SLP232="))
 		assertEquals(false, Metar.hasSeaLevelPressure("KABI 152352Z 02008KT RMK AO2 PRESRR"))
